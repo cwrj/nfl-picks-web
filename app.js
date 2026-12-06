@@ -1,0 +1,1418 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+const API_BASE = String((window.NFL_CONFIG && window.NFL_CONFIG.apiBaseUrl) || '').replace(/\/+$/, '');
+function apiUrl(path) {
+  const p = String(path || '');
+  if (!API_BASE) return p;
+  if (/^https?:\/\//i.test(p)) return p;
+  return `${API_BASE}${p.startsWith('/') ? p : `/${p}`}`;
+}
+
+const logoUrlById = new Map();
+
+const LOGO_TEAMS = [
+  { fullName: 'Arizona Cardinals', abbreviation: 'ARI' },
+  { fullName: 'Atlanta Falcons', abbreviation: 'ATL' },
+  { fullName: 'Baltimore Ravens', abbreviation: 'BAL' },
+  { fullName: 'Buffalo Bills', abbreviation: 'BUF' },
+  { fullName: 'Carolina Panthers', abbreviation: 'CAR' },
+  { fullName: 'Chicago Bears', abbreviation: 'CHI' },
+  { fullName: 'Cincinnati Bengals', abbreviation: 'CIN' },
+  { fullName: 'Cleveland Browns', abbreviation: 'CLE' },
+  { fullName: 'Dallas Cowboys', abbreviation: 'DAL' },
+  { fullName: 'Denver Broncos', abbreviation: 'DEN' },
+  { fullName: 'Detroit Lions', abbreviation: 'DET' },
+  { fullName: 'Green Bay Packers', abbreviation: 'GB' },
+  { fullName: 'Houston Texans', abbreviation: 'HOU' },
+  { fullName: 'Indianapolis Colts', abbreviation: 'IND' },
+  { fullName: 'Jacksonville Jaguars', abbreviation: 'JAX' },
+  { fullName: 'Kansas City Chiefs', abbreviation: 'KC' },
+  { fullName: 'Las Vegas Raiders', abbreviation: 'LV' },
+  { fullName: 'Los Angeles Chargers', abbreviation: 'LAC' },
+  { fullName: 'Los Angeles Rams', abbreviation: 'LAR' },
+  { fullName: 'Miami Dolphins', abbreviation: 'MIA' },
+  { fullName: 'Minnesota Vikings', abbreviation: 'MIN' },
+  { fullName: 'New England Patriots', abbreviation: 'NE' },
+  { fullName: 'New Orleans Saints', abbreviation: 'NO' },
+  { fullName: 'New York Giants', abbreviation: 'NYG' },
+  { fullName: 'New York Jets', abbreviation: 'NYJ' },
+  { fullName: 'Philadelphia Eagles', abbreviation: 'PHI' },
+  { fullName: 'Pittsburgh Steelers', abbreviation: 'PIT' },
+  { fullName: 'San Francisco 49ers', abbreviation: 'SF' },
+  { fullName: 'Seattle Seahawks', abbreviation: 'SEA' },
+  { fullName: 'Tampa Bay Buccaneers', abbreviation: 'TB' },
+  { fullName: 'Tennessee Titans', abbreviation: 'TEN' },
+  { fullName: 'Washington Commanders', abbreviation: 'WAS' },
+];
+
+let currentEmail = '';
+let selectedGameId = '';
+let selectedWeekKey = '';
+let currentCache = null;
+const preferredStakeByMarket = { spread: '100', total: '100', moneyline: '100' };
+let backgroundSyncTimer = null;
+
+function setStatus(message, isError = false) {
+  const node = $('status');
+  node.textContent = message;
+  node.className = isError ? 'status error' : 'status';
+}
+
+function node(tag, className = '', text = '') {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== '') element.textContent = text;
+  return element;
+}
+
+function money(value) {
+  return Number(value || 0).toFixed(2);
+}
+
+function calcProfit(americanOdds, wager) {
+  const odds = Number(americanOdds);
+  const stake = Number(wager);
+  if (!Number.isFinite(odds) || !Number.isFinite(stake) || odds === 0 || stake <= 0) return null;
+  if (Math.abs(odds) < 100) return null;
+  if (odds > 0) return stake * (odds / 100);
+  return stake * (100 / Math.abs(odds));
+}
+
+function balanceMoney(value) {
+  const n = Number(value || 0);
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function overallRowForUser(cache, userId) {
+  return (cache.board || []).find(
+    (row) => row.scope === 'all_time' && Number(row.userId) === Number(userId)
+  ) || null;
+}
+
+function currentUserOverall(cache) {
+  if (!cache?.user) return null;
+  return overallRowForUser(cache, cache.user.id);
+}
+
+function currentUserBalance(cache) {
+  const row = currentUserOverall(cache);
+  if (row && row.currentBalance !== null && row.currentBalance !== undefined) return Number(row.currentBalance);
+  return 100000;
+}
+
+function userBalanceLabel(cache) {
+  return `Current balance: ${balanceMoney(currentUserBalance(cache))}`;
+}
+
+function signedMoney(value) {
+  const n = Number(value || 0);
+  return `${n > 0 ? '+' : n < 0 ? '-' : ''}${money(Math.abs(n))}`;
+}
+
+function profitClass(value) {
+  const n = Number(value || 0);
+  return n > 0 ? 'positive' : n < 0 ? 'negative' : '';
+}
+
+function label(value) {
+  return Number(value) === 0 || value === null || value === undefined
+    ? '—'
+    : String(value);
+}
+
+function record(row) {
+  return `${row.wins}–${row.losses}`;
+}
+
+function cell(value, className = '') {
+  return { value, className };
+}
+
+function makeTable(headers, rows) {
+  const table = node('table');
+  const thead = node('thead');
+  const headRow = node('tr');
+  for (const header of headers) headRow.append(node('th', '', header));
+  thead.append(headRow);
+
+  const tbody = node('tbody');
+  for (const row of rows) {
+    const tr = node('tr');
+    for (const item of row) {
+      const value = item && typeof item === 'object' && 'value' in item ? item.value : item;
+      const className = item && typeof item === 'object' && 'className' in item ? item.className : '';
+      const td = node('td', className);
+      if (value instanceof Node) td.append(value);
+      else td.textContent = value === null || value === undefined ? '' : String(value);
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  return table;
+}
+
+function emptyMessage(text) {
+  return node('div', 'empty', text);
+}
+
+async function errorText(response) {
+  try {
+    const body = await response.json();
+    return body.error || response.statusText;
+  } catch (_) {
+    return response.statusText;
+  }
+}
+
+function slugify(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function setLogoUrlMap(logos) {
+  for (const url of logoUrlById.values()) {
+    try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+  }
+  logoUrlById.clear();
+  for (const logo of logos || []) {
+    if (!logo || !logo.blob) continue;
+    const url = URL.createObjectURL(logo.blob);
+    if (logo.espnId) logoUrlById.set(String(logo.espnId), url);
+    if (logo.abbreviation) logoUrlById.set(`abbr:${String(logo.abbreviation).toUpperCase()}`, url);
+    if (logo.fullName) logoUrlById.set(`slug:${slugify(logo.fullName)}`, url);
+  }
+}
+
+function logoUrlFor(team) {
+  if (!team) return '';
+  return (
+    logoUrlById.get(String(team.espnId || '')) ||
+    logoUrlById.get(`abbr:${String(team.abbreviation || '').toUpperCase()}`) ||
+    logoUrlById.get(`slug:${slugify(team.fullName)}`) ||
+    ''
+  );
+}
+
+function logoImg(team, variant = 'small') {
+  if (!team) return node('span', `logo-fallback logo-fallback--${variant}`, '—');
+  const src = logoUrlFor(team);
+  if (!src) return node('span', `logo-fallback logo-fallback--${variant}`, team.abbreviation || '—');
+  const img = node('img', `team-logo team-logo--${variant}`);
+  img.src = src;
+  img.alt = `${team.fullName} logo`;
+  img.loading = 'lazy';
+  img.onerror = () => {
+    const chip = node('span', `logo-fallback logo-fallback--${variant}`, team.abbreviation);
+    img.replaceWith(chip);
+  };
+  return img;
+}
+
+function matchupNode(game, teamMap, variant = 'small') {
+  const wrap = node('div', `matchup matchup--${variant}`);
+  const away = teamMap.get(String(game.awayTeamId));
+  const home = teamMap.get(String(game.homeTeamId));
+
+  const side = (team, sideName) => {
+    const part = node('div', `matchup-side matchup-side--${sideName}`);
+    part.append(logoImg(team, variant));
+    part.append(node('span', 'matchup-abbr', team ? team.abbreviation : '—'));
+    return part;
+  };
+
+  wrap.append(side(away, 'away'), node('span', 'matchup-at', '@'), side(home, 'home'));
+  return wrap;
+}
+
+async function loadCache() {
+  const [sessionUsers, users, picks, games, teams, quotes, board, meta, logos] = await Promise.all([
+    window.NFL_IDB.getAll('currentUser'),
+    window.NFL_IDB.getAll('users'),
+    window.NFL_IDB.getAll('picks'),
+    window.NFL_IDB.getAll('games'),
+    window.NFL_IDB.getAll('teams'),
+    window.NFL_IDB.getAll('oddsQuotes'),
+    window.NFL_IDB.getAll('leaderboard'),
+    window.NFL_IDB.getAll('syncMeta'),
+    window.NFL_IDB.getTeamLogos(),
+  ]);
+  setLogoUrlMap(logos);
+  const cache = {
+    user: sessionUsers[0] || null,
+    users,
+    userMap: new Map(users.map((user) => [Number(user.id), user])),
+    picks,
+    games,
+    teams,
+    quotes,
+    board,
+    meta: meta[0] || null,
+    teamMap: new Map(teams.map((team) => [String(team.espnId), team])),
+    logos,
+  };
+  if (cache.user && !currentEmail) currentEmail = cache.user.email;
+  currentCache = cache;
+  return cache;
+}
+
+function headerLink(path, text, currentPath) {
+  const link = node('a', `nav-link${path === currentPath ? ' active' : ''}`, text);
+  link.href = path;
+  link.dataset.route = path;
+  return link;
+}
+
+function headerButton(action, text, className = 'btn') {
+  const button = node('button', className, text);
+  button.type = 'button';
+  button.dataset.action = action;
+  return button;
+}
+
+function renderHeader(cache, path) {
+  const bar = $('topbar');
+  bar.replaceChildren();
+
+  if (path === '/login') {
+    bar.classList.add('topbar--welcome');
+    bar.append(node('div', 'welcome-banner', 'Welcome to NFL Picks !!!'));
+    return;
+  }
+  bar.classList.remove('topbar--welcome');
+
+  const brand = node('div', 'brand');
+  const copy = node('div', 'brand-copy');
+  copy.append(node('strong', '', 'PICKS / 2026'), node('small', '', 'Every game, every week'));
+  brand.append(node('span', 'brand-mark', 'P'), copy);
+  bar.append(brand);
+
+  const actions = node('div', 'header-actions');
+  const nav = node('nav', 'nav');
+  nav.setAttribute('aria-label', 'Pages');
+  nav.append(headerLink('/login', 'Login', path));
+  if (cache.user) nav.append(headerLink('/picks', 'Picks', path));
+  nav.append(headerLink('/leaderboard', 'Leaderboard', path));
+  actions.append(nav);
+
+  if (cache.user) {
+    actions.append(node('span', 'user-chip', cache.user.email));
+    actions.append(headerButton('refresh', 'Refresh', 'btn subtle'));
+    actions.append(headerButton('logout', 'Log out', 'btn quiet'));
+  }
+  bar.append(actions);
+}
+
+function renderLogin(cache) {
+  const page = node('section', 'login-page');
+  const card = node('div', 'login-card');
+
+  const form = node('div', 'login-form');
+  const field = node('label', 'login-field');
+  field.append(node('span', '', 'Email'));
+  const input = node('input');
+  input.id = 'emailInput';
+  input.type = 'email';
+  input.autocomplete = 'username';
+  input.placeholder = 'you@example.com';
+  input.value = currentEmail;
+  field.append(input);
+  form.append(field);
+  form.append(headerButton('login', 'Login', 'btn primary'));
+
+  const signupLink = node('a', 'signup-link', 'Signup');
+  signupLink.href = '#signup';
+  signupLink.dataset.action = 'show-signup';
+  form.append(signupLink);
+  card.append(form);
+
+  const panel = node('div', 'signup-panel');
+  panel.id = 'signupPanel';
+  panel.hidden = true;
+
+  const signupForm = node('form', 'signup-form');
+  signupForm.id = 'signupForm';
+  const emailField = node('label', 'login-field');
+  emailField.append(node('span', '', 'New email'));
+  const signupEmail = node('input');
+  signupEmail.id = 'signupEmail';
+  signupEmail.type = 'email';
+  signupEmail.autocomplete = 'email';
+  signupEmail.placeholder = 'you@example.com';
+  emailField.append(signupEmail);
+  signupForm.append(emailField);
+
+  const nameField = node('label', 'login-field');
+  nameField.append(node('span', '', 'Display name'));
+  const signupName = node('input');
+  signupName.id = 'signupName';
+  signupName.type = 'text';
+  signupName.autocomplete = 'name';
+  signupName.placeholder = 'Your name';
+  nameField.append(signupName);
+  signupForm.append(nameField);
+
+  const signupActions = node('div', 'signup-actions');
+  const submit = node('button', 'btn primary', 'Create user');
+  submit.type = 'submit';
+  signupActions.append(submit);
+  const cancel = node('a', 'signup-link', 'Cancel');
+  cancel.href = '#login';
+  cancel.dataset.action = 'hide-signup';
+  signupActions.append(cancel);
+  signupForm.append(signupActions);
+
+  const signupNote = node('p', 'signup-note', 'Adds a new user to the local users table.');
+  signupNote.id = 'signupNote';
+  panel.append(signupNote);
+  panel.append(signupForm);
+  card.append(panel);
+  page.append(card);
+
+  const rail = node('div', 'logo-rail');
+  rail.setAttribute('aria-label', 'All 32 NFL teams');
+  const railTeams = cache.teams.length ? cache.teams : LOGO_TEAMS;
+  for (const team of railTeams) rail.append(logoImg(team, 'rail'));
+  page.append(rail);
+  return page;
+}
+
+function renderPicks(cache) {
+  const page = node('section', 'picks-page');
+  const heading = node('div', 'page-heading');
+  heading.append(node('h1', '', 'Make picks'));
+  heading.append(
+    node(
+      'p',
+      '',
+      `Every game by week. Select a game to see its result and all cached picks. ${userBalanceLabel(cache)}`
+    )
+  );
+  page.append(heading);
+
+  const grid = node('div', 'picks-grid');
+  const main = node('div', 'picks-main');
+
+  const browserHead = node('div', 'side-head');
+  browserHead.append(node('h2', '', 'Games by week'));
+  browserHead.append(node('span', 'hint', `${cache.games.length} games cached`));
+  main.append(browserHead);
+  const browser = node('div', 'panel game-browser');
+  browser.id = 'gameBrowser';
+  main.append(browser);
+
+  const detail = node('div', 'panel hero game-detail');
+  detail.id = 'matchupHero';
+  main.append(detail);
+
+  const form = node('div', 'panel pick-form');
+  form.id = 'pickForm';
+  main.append(form);
+
+  const aside = node('aside', 'picks-side');
+  const sideHead = node('div', 'side-head');
+  sideHead.append(node('h2', '', 'Your picks for this game'));
+  sideHead.append(node('span', 'hint', 'Signed-in user'));
+  aside.append(sideHead);
+  const table = node('div', 'panel table-wrap');
+  table.id = 'picksTable';
+  aside.append(table);
+
+  grid.append(main, aside);
+  page.append(grid);
+  return page;
+}
+
+function renderPicksTable(cache, game) {
+  const container = $('picksTable');
+  if (!container) return;
+  if (!game) {
+    container.replaceChildren(emptyMessage('Select a game to see your picks.'));
+    return;
+  }
+  if (!cache.user) {
+    container.replaceChildren(emptyMessage('Sign in to see your picks.'));
+    return;
+  }
+
+  const picks = cache.picks
+    .filter(
+      (pick) =>
+        String(pick.gameId) === String(game.espnId) &&
+        Number(pick.userId) === Number(cache.user.id)
+    )
+    .sort(
+      (a, b) =>
+        (a.pickNo - b.pickNo) || String(a.placedAt).localeCompare(String(b.placedAt))
+    );
+
+  if (!picks.length) {
+    container.replaceChildren(emptyMessage('No picks cached for you for this game.'));
+    return;
+  }
+
+  const rows = picks.map((pick) => [
+    pick.marketType,
+    pick.side,
+    money(pick.stakeAmount),
+    pick.americanOddsAtPick,
+    label(pick.lineValueAtPick),
+    pick.status,
+    cell(signedMoney(pick.profitAmount), profitClass(pick.profitAmount)),
+  ]);
+  container.replaceChildren(
+    makeTable(['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'], rows)
+  );
+}
+
+function allGames(cache) {
+  return cache.games
+    .slice()
+    .sort(
+      (a, b) =>
+        b.seasonYear - a.seasonYear ||
+        b.week - a.week ||
+        String(a.kickoffAt || '').localeCompare(String(b.kickoffAt || '')) ||
+        String(a.shortName).localeCompare(String(b.shortName))
+    );
+}
+
+function weekKey(game) {
+  return `${game.seasonYear}:${game.week}`;
+}
+
+function weekGroups(games) {
+  const groups = new Map();
+  for (const game of games) {
+    const key = weekKey(game);
+    if (!groups.has(key)) {
+      groups.set(key, { key, seasonYear: game.seasonYear, week: game.week, games: [] });
+    }
+    groups.get(key).games.push(game);
+  }
+  return [...groups.values()].sort(
+    (a, b) => a.seasonYear - b.seasonYear || a.week - b.week
+  );
+}
+
+function currentWeekKey(groups) {
+  if (!groups.length) return '';
+  const now = Date.now();
+  const containing = groups.find((group) => {
+    const times = group.games
+      .map((game) => Date.parse(game.kickoffAt))
+      .filter((value) => Number.isFinite(value));
+    if (!times.length) return false;
+    return now >= Math.min(...times) - 12 * 60 * 60 * 1000 && now <= Math.max(...times) + 36 * 60 * 60 * 1000;
+  });
+  if (containing) return containing.key;
+  const upcoming = groups.find((group) => group.games.some((game) => !game.completed));
+  if (upcoming) return upcoming.key;
+  return groups[groups.length - 1].key;
+}
+
+function gameScoreText(game, teamMap) {
+  if (!game.completed) return game.statusDescription || game.statusName || 'Scheduled';
+  const away = teamMap.get(String(game.awayTeamId))?.abbreviation || 'AWAY';
+  const home = teamMap.get(String(game.homeTeamId))?.abbreviation || 'HOME';
+  return `${away} ${game.awayScore ?? '—'} · ${home} ${game.homeScore ?? '—'}`;
+}
+
+function lineText(value) {
+  return value === null || value === undefined
+    ? '—'
+    : `${value > 0 ? '+' : ''}${value}`;
+}
+
+function centerActiveWeekChip() {
+  const strip = document.querySelector('.week-strip');
+  const activeChip = strip?.querySelector('.week-chip.selected');
+  if (!strip || !activeChip) return;
+  const left = activeChip.offsetLeft - (strip.clientWidth - activeChip.offsetWidth) / 2;
+  strip.scrollLeft = Math.max(0, left);
+}
+
+function renderGameBrowser(cache, games) {
+  const container = $('gameBrowser');
+  if (!container) return;
+  if (!games.length) {
+    container.replaceChildren(emptyMessage('No games cached yet.'));
+    delete container.dataset.weekKey;
+    return;
+  }
+
+  const groups = weekGroups(games);
+  const activeKey = groups.some((group) => group.key === selectedWeekKey)
+    ? selectedWeekKey
+    : currentWeekKey(groups);
+  selectedWeekKey = activeKey;
+  const activeGroup = groups.find((group) => group.key === activeKey) || groups[groups.length - 1];
+
+  container.replaceChildren();
+  container.dataset.weekKey = activeKey;
+
+  const strip = node('div', 'week-strip');
+  strip.setAttribute('aria-label', 'Weeks');
+  for (const group of groups) {
+    const button = node('button', `week-chip${group.key === activeKey ? ' selected' : ''}`, `Week ${label(group.week)}`);
+    button.type = 'button';
+    button.dataset.action = 'select-week';
+    button.dataset.weekKey = group.key;
+    button.setAttribute('aria-pressed', String(group.key === activeKey));
+    strip.append(button);
+  }
+  container.append(strip);
+  requestAnimationFrame(centerActiveWeekChip);
+
+  const list = node('div', 'week-game-list');
+  for (const game of activeGroup.games) {
+    const selected = String(game.espnId) === selectedGameId;
+    const button = node('button', `game-row${selected ? ' selected' : ''}`);
+    button.type = 'button';
+    button.dataset.action = 'select-game';
+    button.dataset.gameId = String(game.espnId);
+    button.setAttribute('aria-pressed', String(selected));
+    button.append(matchupNode(game, cache.teamMap, 'tiny'));
+    button.append(node('span', 'game-row-result', gameScoreText(game, cache.teamMap)));
+    list.append(button);
+  }
+  container.append(list);
+}
+
+function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) {
+  const form = $('pickForm');
+  if (!form) return;
+  form.replaceChildren();
+
+  const head = node('div', 'form-head');
+  head.append(node('h2', '', 'Three picks for this game'));
+  head.append(node('span', 'hint', 'One spread, one total, one moneyline'));
+  form.append(head);
+
+  if (game.completed) {
+    form.append(emptyMessage('This game is final. Picks are closed.'));
+    return;
+  }
+  if (!cache.user) {
+    form.append(emptyMessage('Sign in to save picks for this game.'));
+    return;
+  }
+  const mine = cache.picks.filter(
+    (pick) =>
+      String(pick.gameId) === String(game.espnId) && Number(pick.userId) === Number(cache.user.id)
+  );
+  if (mine.length) {
+    form.append(
+      emptyMessage('You already saved three picks for this game. They are listed on the right.')
+    );
+    return;
+  }
+  if (!gameQuotes.length) {
+    form.append(emptyMessage('Odds are not available for this game yet.'));
+    return;
+  }
+
+  for (const market of ['spread', 'total', 'moneyline']) {
+    const row = node('div', 'pick-market');
+    row.append(node('span', 'pick-market-label', market));
+    const select = node('select');
+    select.dataset.market = market;
+    const choices = gameQuotes.filter((q) => q.marketType === market);
+    for (const quote of choices) {
+      const option = node(
+        'option',
+        '',
+        `${quote.side}${quote.lineValue === null ? '' : ` ${lineText(quote.lineValue)}`} (${quote.americanOdds})`
+      );
+      option.value = String(quote.id);
+      select.append(option);
+    }
+    const preferred = choices.find((q) => q.side === previousSides[market]);
+    if (preferred) select.value = String(preferred.id);
+    row.append(select);
+
+    const stakeSelect = node('select');
+    stakeSelect.dataset.stakeMarket = market;
+    stakeSelect.setAttribute('aria-label', `${market} wager`);
+    for (let amount = 5; amount <= 200; amount += 5) {
+      const option = node('option', '', `$${amount}`);
+      option.value = String(amount);
+      stakeSelect.append(option);
+    }
+    stakeSelect.value = previousStakes[market] || preferredStakeByMarket[market] || '100';
+    row.append(stakeSelect);
+    form.append(row);
+  }
+
+  const actions = node('div', 'form-actions');
+  actions.append(headerButton('save-picks', 'Save picks', 'btn primary'));
+  form.append(actions);
+}
+
+function renderGameArea(cache) {
+  const detail = $('matchupHero');
+  const form = $('pickForm');
+  if (!detail || !form) return;
+  const browser = $('gameBrowser');
+  const previousWeekKey = browser?.dataset.weekKey || '';
+  const browserScrollTop = browser?.querySelector('.week-game-list')?.scrollTop || 0;
+
+  const previousStakes = {};
+  const previousSides = {};
+  for (const select of form.querySelectorAll('select[data-stake-market]')) {
+    previousStakes[select.dataset.stakeMarket] = select.value;
+    preferredStakeByMarket[select.dataset.stakeMarket] = select.value;
+  }
+  for (const select of form.querySelectorAll('select[data-market]')) {
+    const quote = cache.quotes.find((q) => String(q.id) === select.value);
+    if (quote) previousSides[quote.marketType] = quote.side;
+  }
+
+  const games = allGames(cache);
+  if (!games.length) {
+    renderGameBrowser(cache, games);
+    detail.replaceChildren(emptyMessage('No games cached yet.'));
+    form.replaceChildren(emptyMessage('Add games through the importer to make picks.'));
+    renderPicksTable(cache, null);
+    return;
+  }
+
+  const groups = weekGroups(games);
+  let game = games.find((g) => String(g.espnId) === selectedGameId) || null;
+  if (game) selectedWeekKey = weekKey(game);
+  if (!groups.some((group) => group.key === selectedWeekKey)) {
+    selectedWeekKey = currentWeekKey(groups);
+  }
+  const activeGroup = groups.find((group) => group.key === selectedWeekKey) || groups[groups.length - 1];
+  selectedWeekKey = activeGroup.key;
+
+  if (!game || weekKey(game) !== activeGroup.key) {
+    const quoted = new Set(cache.quotes.map((quote) => String(quote.gameId)));
+    game =
+      activeGroup.games.find((g) => !g.completed && quoted.has(String(g.espnId))) ||
+      activeGroup.games.find((g) => !g.completed) ||
+      activeGroup.games[0];
+    selectedGameId = String(game.espnId);
+  }
+
+  renderGameBrowser(cache, games);
+  const gameList = $('gameBrowser')?.querySelector('.week-game-list');
+  if (gameList && previousWeekKey && previousWeekKey === selectedWeekKey) {
+    gameList.scrollTop = browserScrollTop;
+  }
+
+  const gameQuotes = cache.quotes.filter((q) => String(q.gameId) === selectedGameId);
+  detail.replaceChildren();
+  const heroTop = node('div', 'hero-top');
+  heroTop.append(node('span', 'hero-week', `Week ${label(game.week)} · ${game.seasonYear}`));
+  heroTop.append(node('span', 'hero-name', game.shortName || game.name));
+  detail.append(heroTop);
+  detail.append(matchupNode(game, cache.teamMap, 'hero'));
+
+  if (game.completed) {
+    detail.append(node('p', 'hero-score', gameScoreText(game, cache.teamMap)));
+    detail.append(
+      node(
+        'p',
+        'hero-line',
+        game.homeWinner
+          ? `${cache.teamMap.get(String(game.homeTeamId))?.abbreviation || 'Home'} won`
+          : game.awayWinner
+            ? `${cache.teamMap.get(String(game.awayTeamId))?.abbreviation || 'Away'} won`
+            : 'Final'
+      )
+    );
+  } else {
+    const spread = gameQuotes.find((q) => q.marketType === 'spread' && q.side === 'home');
+    const total = gameQuotes.find((q) => q.marketType === 'total' && q.side === 'over');
+    detail.append(
+      node(
+        'p',
+        'hero-line',
+        `Home ${lineText(spread ? spread.lineValue : null)} · Total ${total ? total.lineValue : '—'}`
+      )
+    );
+  }
+
+  renderPickForm(cache, game, gameQuotes, previousStakes, previousSides);
+  renderPicksTable(cache, game);
+}
+
+function renderKpis(board) {
+  const container = node('div', 'kpi-grid');
+  const overall = board
+    .filter((row) => row.scope === 'all_time')
+    .sort((a, b) => (Number(b.currentBalance) || 0) - (Number(a.currentBalance) || 0) || (Number(b.profit) || 0) - (Number(a.profit) || 0))[0];
+  const weeks = [...new Set(board.filter((row) => row.scope === 'week' && row.week > 0).map((row) => row.week))]
+    .sort((a, b) => a - b);
+  const latestWeek = weeks.length ? weeks[weeks.length - 1] : 0;
+  const weekLeader = board
+    .filter((row) => row.scope === 'week' && row.week === latestWeek)
+    .sort((a, b) => b.profit - a.profit)[0];
+  const settled = board
+    .filter((row) => row.scope === 'all_time')
+    .reduce((sum, row) => sum + row.settledPicks, 0);
+  const userCount = board.filter((row) => row.scope === 'all_time').length;
+
+  const cards = [
+    {
+      label: 'Overall leader',
+      value: overall ? overall.displayName : '—',
+      sub: overall ? `${balanceMoney(overall.currentBalance)} balance` : 'No settled picks',
+      subClass: overall ? profitClass((Number(overall.currentBalance) || 0) - (Number(overall.startingBalance) || 100000)) : '',
+    },
+    {
+      label: latestWeek ? `Week ${latestWeek} leader` : 'Weekly leader',
+      value: weekLeader ? weekLeader.displayName : '—',
+      sub: weekLeader ? `${signedMoney(weekLeader.profit)} profit` : 'No weekly data',
+      subClass: weekLeader ? profitClass(weekLeader.profit) : '',
+    },
+    {
+      label: 'Average bet',
+      value: overall ? money(overall.avgBetSize) : '—',
+      sub: 'Overall leader, per settled pick',
+    },
+    {
+      label: 'Settled picks',
+      value: settled ? String(settled) : '—',
+      sub: `${userCount} users tracked`,
+    },
+  ];
+
+  for (const item of cards) {
+    const card = node('div', 'kpi');
+    const sub = node('div', `kpi-sub ${item.subClass}`.trim(), item.sub);
+    card.append(node('div', 'kpi-label', item.label), node('div', 'kpi-value', item.value), sub);
+    container.append(card);
+  }
+  return container;
+}
+
+function withCurrentUser(rows, cache, scope, week) {
+  const out = rows.slice(0, 3);
+  const current = cache?.user;
+  if (!current) return out;
+  const hasCurrent = out.some((row) => Number(row.userId) === Number(current.id));
+  if (hasCurrent) return out;
+  const currentRow = (cache.board || []).find((row) => {
+    if (Number(row.userId) !== Number(current.id) || row.scope !== scope) return false;
+    if (scope === 'week') return Number(row.week) === Number(week);
+    return true;
+  });
+  if (currentRow) out.push(currentRow);
+  return out;
+}
+
+function renderHighlights(cache) {
+  const board = cache.board || [];
+  const container = node('div', 'highlight-grid');
+  const weeks = [...new Set(board.filter((row) => row.scope === 'week' && row.week > 0).map((row) => row.week))]
+    .sort((a, b) => a - b);
+
+  const groups = weeks.map((week) => ({
+    title: `Week ${week}`,
+    scope: 'week',
+    week,
+    rows: withCurrentUser(
+      board
+        .filter((row) => row.scope === 'week' && row.week === week)
+        .sort((a, b) => b.profit - a.profit),
+      cache,
+      'week',
+      week
+    ),
+  }));
+
+  groups.push({
+    title: 'Overall',
+    scope: 'all_time',
+    week: null,
+    rows: withCurrentUser(
+      board
+        .filter((row) => row.scope === 'all_time')
+        .sort((a, b) => (Number(b.currentBalance) || 0) - (Number(a.currentBalance) || 0) || (Number(b.profit) || 0) - (Number(a.profit) || 0)),
+      cache,
+      'all_time',
+      null
+    ),
+  });
+
+  for (const group of groups) {
+    if (!group.rows.length) continue;
+    const card = node('div', 'highlight-card');
+    card.append(node('h3', '', group.title));
+    const overall = group.scope === 'all_time';
+    card.append(
+      makeTable(
+        overall ? ['User', 'Wins–Losses', 'Avg Bet', 'Balance'] : ['User', 'Wins–Losses', 'Avg Bet', 'Profit'],
+        group.rows.map((row) => {
+          const isCurrent = cache?.user && Number(row.userId) === Number(cache.user.id);
+          const name = isCurrent ? `${row.displayName} (You)` : row.displayName;
+          return [
+            isCurrent ? cell(name, 'current-user-row') : name,
+            record(row),
+            money(row.avgBetSize),
+            overall
+              ? cell(balanceMoney(row.currentBalance), (Number(row.currentBalance) || 0) >= (Number(row.startingBalance) || 100000) ? 'positive' : 'negative')
+              : cell(signedMoney(row.profit), profitClass(row.profit)),
+          ];
+        })
+      )
+    );
+    container.append(card);
+  }
+  if (!container.childElementCount) container.append(emptyMessage('No standings cached yet.'));
+  return container;
+}
+
+function renderLeaderboard(cache) {
+  const page = node('section', 'leaderboard-page');
+  const heading = node('div', 'page-heading');
+  heading.append(node('h1', '', 'Leaderboard'));
+  const message = cache.user
+    ? `Weekly and overall standings from the server snapshot. ${userBalanceLabel(cache)}`
+    : 'Cached standings. Sign in to refresh them.';
+  heading.append(node('p', '', message));
+  page.append(heading);
+  page.append(renderKpis(cache.board));
+
+  const highlights = node('div', 'panel');
+  const head = node('div', 'panel-head');
+  head.append(node('h2', '', 'Highlights'));
+  head.append(node('span', 'hint', 'Top three per week and overall'));
+  highlights.append(head, renderHighlights(cache));
+  page.append(highlights);
+
+  const oddsNote = node('div', 'panel odds-note');
+  oddsNote.append(node('h2', '', 'Odds & payout calculator'));
+  oddsNote.append(node('p', '', 'Enter odds and a wager to calculate profit and total payout.'));
+
+  const calc = node('div', 'odds-calc');
+  const oddsField = node('div', 'login-field odds-calc-field');
+  oddsField.append(node('span', '', 'Odds'));
+  const oddsRow = node('div', 'odds-sign-row');
+  const signBtn = node('button', 'btn secondary odds-sign-btn', '+');
+  signBtn.type = 'button';
+  signBtn.id = 'oddsCalcSign';
+  signBtn.setAttribute('aria-label', 'Toggle odds sign');
+  signBtn.title = 'Toggle plus/minus';
+  const oddsInput = node('input');
+  oddsInput.type = 'number';
+  oddsInput.min = '100';
+  oddsInput.step = '1';
+  oddsInput.value = '150';
+  oddsInput.placeholder = '150';
+  oddsInput.id = 'oddsCalcOdds';
+  oddsInput.inputMode = 'numeric';
+  oddsRow.append(signBtn, oddsInput);
+  oddsField.append(oddsRow);
+
+  const wagerField = node('label', 'login-field odds-calc-field');
+  wagerField.append(node('span', '', 'Wager amount ($)'));
+  const wagerInput = node('input');
+  wagerInput.type = 'number';
+  wagerInput.min = '0';
+  wagerInput.step = 'any';
+  wagerInput.value = '100';
+  wagerInput.placeholder = '100';
+  wagerInput.id = 'oddsCalcWager';
+  wagerInput.inputMode = 'decimal';
+  wagerField.append(wagerInput);
+  calc.append(oddsField, wagerField);
+
+  const results = node('div', 'odds-calc-results');
+  const makeResult = (label, valueText, valueClass = '') => {
+    const box = node('div', 'odds-calc-result');
+    box.append(node('span', 'label', label));
+    box.append(node('div', `value ${valueClass}`.trim(), valueText));
+    return box;
+  };
+  const profitBox = makeResult('Profit if win', '$ 150.00', 'positive');
+  const payoutBox = makeResult('Total payout if win', '$ 250.00');
+  const loseBox = makeResult('If pick loses', '-$ 100.00 (stake lost)', 'negative');
+  const pushBox = makeResult('If push', '$ 100.00 returned');
+  results.append(profitBox, payoutBox, loseBox, pushBox);
+
+  const note = node('p', 'odds-calc-note', 'Positive odds show profit on a $100 wager; negative odds show the wager needed to profit $100.');
+
+  const update = () => {
+    const sign = signBtn.textContent.trim() === '-' ? -1 : 1;
+    const magnitude = Math.abs(Number(oddsInput.value));
+    const odds = sign * magnitude;
+    const wager = Number(wagerInput.value);
+    const profit = calcProfit(odds, wager);
+    const profitValue = profitBox.querySelector('.value');
+    const payoutValue = payoutBox.querySelector('.value');
+    const loseValue = loseBox.querySelector('.value');
+    const pushValue = pushBox.querySelector('.value');
+
+    if (profit === null) {
+      profitValue.textContent = '—';
+      profitValue.className = 'value';
+      payoutValue.textContent = '—';
+      loseValue.textContent = '—';
+      loseValue.className = 'value';
+      pushValue.textContent = '—';
+      return;
+    }
+
+    profitValue.textContent = `$ ${money(profit)}`;
+    profitValue.className = 'value positive';
+    payoutValue.textContent = `$ ${money(wager + profit)}`;
+    loseValue.textContent = `-$ ${money(wager)} (stake lost)`;
+    loseValue.className = 'value negative';
+    pushValue.textContent = `$ ${money(wager)} returned`;
+  };
+
+  const blockBadKeys = (event) => {
+    if (['-', '+', 'e', 'E'].includes(event.key)) event.preventDefault();
+  };
+
+  signBtn.addEventListener('click', () => {
+    signBtn.textContent = signBtn.textContent.trim() === '+' ? '-' : '+';
+    update();
+  });
+  oddsInput.addEventListener('keydown', blockBadKeys);
+  oddsInput.addEventListener('input', () => {
+    oddsInput.value = oddsInput.value.replace(/[^0-9]/g, '');
+    update();
+  });
+  wagerInput.addEventListener('keydown', blockBadKeys);
+  wagerInput.addEventListener('input', () => {
+    wagerInput.value = wagerInput.value.replace(/[^0-9.]/g, '');
+    const parts = wagerInput.value.split('.');
+    if (parts.length > 2) wagerInput.value = parts[0] + '.' + parts.slice(1).join('');
+    if (wagerInput.value.startsWith('.')) wagerInput.value = '0' + wagerInput.value;
+    update();
+  });
+  update();
+
+  oddsNote.append(calc, results, note);
+  page.append(oddsNote);
+  return page;
+}
+
+function navigate(path, replace = false) {
+  if (replace) history.replaceState({}, '', path);
+  else history.pushState({}, '', path);
+  renderRoute().catch((error) => setStatus(error.message, true));
+}
+
+async function renderRoute() {
+  const path = location.pathname;
+  if (!['/login', '/picks', '/leaderboard'].includes(path)) {
+    navigate('/login', true);
+    return;
+  }
+
+  const cache = await loadCache();
+  if (path === '/picks' && !cache.user) {
+    navigate('/login', true);
+    return;
+  }
+  if (path === '/leaderboard' && !cache.board.length && !cache.user) {
+    navigate('/login', true);
+    return;
+  }
+
+  renderHeader(cache, path);
+  const page = $('page');
+  page.replaceChildren();
+  if (path === '/login') {
+    page.append(renderLogin(cache));
+  } else if (path === '/picks') {
+    page.append(renderPicks(cache));
+    renderGameArea(cache);
+  } else {
+    page.append(renderLeaderboard(cache));
+  }
+}
+
+function dataUrlToBlob(base64, mimeType = 'image/png') {
+  const binary = atob(base64 || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType });
+}
+
+async function ensureTeamLogosCached(force = false) {
+  const existing = await window.NFL_IDB.getTeamLogos();
+  if (!force && existing.length >= 32) return existing.length;
+
+  const response = await fetch(apiUrl('/api/team-logos'));
+  if (!response.ok) throw new Error(await errorText(response));
+  const payload = await response.json();
+  const logos = (payload.logos || []).map((logo) => ({
+    espnId: logo.espnId,
+    abbreviation: logo.abbreviation,
+    fullName: logo.fullName,
+    mimeType: logo.mimeType || 'image/png',
+    blob: dataUrlToBlob(logo.imageBase64, logo.mimeType || 'image/png'),
+  }));
+  if (logos.length) await window.NFL_IDB.putTeamLogos(logos);
+  return logos.length;
+}
+
+async function bootstrap(email = currentEmail) {
+  const response = await fetch(apiUrl(`/api/me/bootstrap?email=${encodeURIComponent(email)}`));
+  if (!response.ok) throw new Error(await errorText(response));
+  const payload = await response.json();
+  await window.NFL_IDB.replaceAll(payload);
+  await loadCache();
+  return payload;
+}
+
+async function clearStaleUser() {
+  const cache = await loadCache();
+  const exists = cache.user && cache.users.some((user) => Number(user.id) === Number(cache.user.id));
+  if (cache.user && !exists) {
+    await window.NFL_IDB.clearUserScope();
+    currentEmail = '';
+    return loadCache();
+  }
+  return cache;
+}
+
+async function applySnapshot(payload) {
+  const sessionRows = await window.NFL_IDB.getAll('currentUser');
+  const sessionUser = sessionRows[0] || null;
+
+  await window.NFL_IDB.replaceAll(payload);
+
+  if (sessionUser) {
+    const stillExists = (payload.users || []).some(
+      (user) => Number(user.id) === Number(sessionUser.id)
+    );
+    if (stillExists) await window.NFL_IDB.setCurrentUser(sessionUser);
+    else {
+      await window.NFL_IDB.setCurrentUser(null);
+      currentEmail = '';
+    }
+  }
+
+  await clearStaleUser();
+}
+
+async function syncNow() {
+  const meta = await window.NFL_IDB.getSyncMeta();
+  const cache = await loadCache();
+  const needsSnapshot =
+    !meta ||
+    Number(meta.schemaVersion || 1) < window.NFL_IDB.DB_VERSION ||
+    (cache.games.length > 0 && cache.teams.length === 0);
+
+  if (needsSnapshot) {
+    const response = await fetch(apiUrl('/api/bootstrap'));
+    if (!response.ok) throw new Error(await errorText(response));
+    const payload = await response.json();
+    await applySnapshot(payload);
+    return payload;
+  }
+
+  let since = Number(meta.revision) || 0;
+  let payload = null;
+  for (let page = 0; page < 20; page += 1) {
+    const response = await fetch(apiUrl(`/api/sync?since=${since}`));
+    if (!response.ok) throw new Error(await errorText(response));
+    payload = await response.json();
+    if (payload.forceSnapshot) {
+      await applySnapshot(payload);
+    } else {
+      await window.NFL_IDB.applyChanges(payload);
+    }
+    since = Number(payload.revision) || since;
+    if (payload.forceSnapshot || !payload.hasMore) break;
+  }
+  await clearStaleUser();
+  return payload;
+}
+
+function showSignup(prefillEmail = '', noteText = '') {
+  const panel = $('signupPanel');
+  if (!panel) return;
+  panel.hidden = false;
+
+  const signupEmail = $('signupEmail');
+  const signupName = $('signupName');
+  const emailInput = $('emailInput');
+  const note = $('signupNote');
+
+  if (note) note.textContent = noteText || 'Adds a new user to the local users table.';
+  if (signupEmail) {
+    if (prefillEmail) signupEmail.value = prefillEmail;
+    else if (emailInput && !signupEmail.value) signupEmail.value = emailInput.value.trim();
+  }
+  if (prefillEmail && signupName) signupName.focus();
+  else if (signupEmail) signupEmail.focus();
+}
+
+function hideSignup() {
+  const panel = $('signupPanel');
+  if (panel) panel.hidden = true;
+}
+
+async function signUp() {
+  const email = $('signupEmail') ? $('signupEmail').value.trim() : '';
+  const displayName = $('signupName') ? $('signupName').value.trim() : '';
+  if (!email || !displayName) {
+    setStatus('Enter a new email and display name', true);
+    return;
+  }
+  setStatus('Adding user…');
+  try {
+    const response = await fetch(apiUrl('/api/users'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, displayName }),
+    });
+    if (!response.ok) throw new Error(await errorText(response));
+    const user = await response.json();
+    try {
+      await ensureTeamLogosCached();
+    } catch (logoError) {
+      console.warn('Could not cache team logos after signup', logoError);
+    }
+    hideSignup();
+    await signIn(user.email);
+    setStatus(`Added ${user.displayName}. Signed in.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function signIn(email, promptSignupOnMissing = false) {
+  if (!email) {
+    setStatus('Enter your email', true);
+    return;
+  }
+  setStatus('Signing in…');
+  try {
+    const response = await fetch(apiUrl('/api/login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    if (!response.ok) {
+      const message = await errorText(response);
+      if (promptSignupOnMissing && response.status === 404) {
+        setStatus('');
+        showSignup(email, 'Please enter a Display name');
+        return;
+      }
+      throw new Error(message);
+    }
+    const user = await response.json();
+    setStatus('Refreshing scores and odds…');
+    let refreshPayload = null;
+    try {
+      refreshPayload = await refreshFromServer('current');
+    } catch (refreshError) {
+      console.warn('Could not refresh from ESPN during login', refreshError);
+    }
+    await syncNow();
+    await window.NFL_IDB.setCurrentUser(user);
+    currentEmail = user.email;
+    try {
+      await ensureTeamLogosCached();
+      await loadCache();
+    } catch (logoError) {
+      console.warn('Could not cache team logos', logoError);
+    }
+    setStatus(`Signed in as ${user.displayName}.`);
+    if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
+      scheduleBackgroundSync();
+    }
+    navigate('/picks');
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function savePicks() {
+  const form = $('pickForm');
+  if (!form || !selectedGameId) {
+    setStatus('Choose a game first', true);
+    return;
+  }
+  try {
+    const picks = ['spread', 'total', 'moneyline'].map((market) => {
+      const select = form.querySelector(`select[data-market="${market}"]`);
+      const stakeSelect = form.querySelector(`select[data-stake-market="${market}"]`);
+      const quoteId = Number(select.value);
+      const quote = currentCache.quotes.find((q) => q.id === quoteId && String(q.gameId) === selectedGameId);
+      if (!quote) throw new Error(`Missing ${market} quote for this game`);
+      const stakeAmount = Number(stakeSelect.value);
+      if (!Number.isFinite(stakeAmount) || stakeAmount <= 0 || stakeAmount % 5 !== 0) {
+        throw new Error(`Choose a wager in $5 increments for ${market}`);
+      }
+      return {
+        marketType: market,
+        side: quote.side,
+        oddsQuoteId: quote.id,
+        stakeAmount,
+      };
+    });
+
+    setStatus('Saving picks…');
+    const response = await fetch(apiUrl('/api/picks'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: currentEmail, gameId: selectedGameId, picks }),
+    });
+    if (!response.ok) throw new Error(await errorText(response));
+    const payload = await response.json();
+    await window.NFL_IDB.applyChanges({
+      changes: (payload.picks || []).map((row) => ({ store: 'picks', row })),
+      leaderboard: payload.leaderboard,
+      revision: payload.revision,
+      syncedAt: new Date().toISOString(),
+    });
+    await loadCache();
+    setStatus(`Saved three picks. ${currentCache.picks.length} picks cached.`);
+    await renderRoute();
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function refreshFromServer(mode = 'current') {
+  const response = await fetch(apiUrl('/api/refresh'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  });
+  if (!response.ok) throw new Error(await errorText(response));
+  return response.json();
+}
+
+function scheduleBackgroundSync() {
+  if (backgroundSyncTimer) return;
+  let attempts = 0;
+  const run = async () => {
+    attempts += 1;
+    backgroundSyncTimer = null;
+    try {
+      await syncNow();
+      await renderRoute();
+    } catch (error) {
+      console.warn('Background sync failed', error);
+    }
+    if (attempts < 3) {
+      backgroundSyncTimer = setTimeout(run, 8000);
+    }
+  };
+  backgroundSyncTimer = setTimeout(run, 5000);
+}
+
+async function refreshData() {
+  setStatus('Refreshing scores, odds, and standings…');
+  try {
+    const body = await refreshFromServer('current');
+    await syncNow();
+    await renderRoute();
+    const pickCount = currentCache ? currentCache.picks.length : 0;
+    const boardCount = currentCache ? currentCache.board.length : 0;
+    const queued = Number(body.enrichmentQueued || 0);
+    setStatus(
+      `Updated ${body.updatedGames || 0} games / ${body.updatedQuotes || 0} odds rows, settled ${body.settled || 0} picks. Synced ${pickCount} picks and ${boardCount} standings rows.${queued ? ` Filling missing odds in background (${queued} games)…` : ''}`
+    );
+    if (queued) scheduleBackgroundSync();
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function logOut() {
+  await window.NFL_IDB.clearUserScope();
+  currentEmail = '';
+  selectedGameId = '';
+  navigate('/login');
+  setStatus('Logged out. Cached picks and standings stay in this browser.');
+}
+
+document.addEventListener('click', async (event) => {
+  const link = event.target.closest('a[data-route]');
+  if (link) {
+    event.preventDefault();
+    navigate(link.dataset.route);
+    return;
+  }
+
+  const actionLink = event.target.closest('a[data-action]');
+  if (actionLink) {
+    event.preventDefault();
+    if (actionLink.dataset.action === 'show-signup') showSignup();
+    else if (actionLink.dataset.action === 'hide-signup') hideSignup();
+    return;
+  }
+
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const action = button.dataset.action;
+
+  if (action === 'login') {
+    await signIn($('emailInput') ? $('emailInput').value.trim() : currentEmail, true);
+  } else if (action === 'select-week') {
+    selectedWeekKey = button.dataset.weekKey;
+    selectedGameId = '';
+    renderGameArea(currentCache);
+  } else if (action === 'select-game') {
+    selectedGameId = button.dataset.gameId;
+    renderGameArea(currentCache);
+  } else if (action === 'save-picks') {
+    await savePicks();
+  } else if (action === 'refresh') {
+    await refreshData();
+  } else if (action === 'logout') {
+    await logOut();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.target.id !== 'emailInput') return;
+  event.preventDefault();
+  signIn(event.target.value.trim(), true);
+});
+
+document.addEventListener('submit', async (event) => {
+  if (event.target.id !== 'signupForm') return;
+  event.preventDefault();
+  await signUp();
+});
+
+window.addEventListener('popstate', () => {
+  renderRoute().catch((error) => setStatus(error.message, true));
+});
+
+(async () => {
+  try {
+    await loadCache();
+    await syncNow();
+    const cache = await loadCache();
+    if (cache.user && !(await window.NFL_IDB.hasTeamLogos())) {
+      try {
+        await ensureTeamLogosCached();
+        await loadCache();
+      } catch (logoError) {
+        console.warn('Could not cache team logos', logoError);
+      }
+    }
+    if (location.pathname === '/') navigate('/login', true);
+    else await renderRoute();
+  } catch (error) {
+    setStatus(`Could not sync the local cache: ${error.message}`, true);
+    try {
+      await renderRoute();
+    } catch (renderError) {
+      setStatus(renderError.message, true);
+    }
+  }
+})();
+
+window.addEventListener('resize', () => {
+  if (location.pathname === '/picks') centerActiveWeekChip();
+});

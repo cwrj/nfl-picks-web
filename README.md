@@ -1,0 +1,103 @@
+# Picks web app
+
+Vanilla JS front end backed by a small Express API. Three URL routes share one
+shell and client-side routing: `/login`, `/picks`, `/leaderboard`.
+
+## Run
+
+```bash
+npm install
+npm start
+# open http://127.0.0.1:3000 → /login
+```
+
+Demo accounts from the sample seed: `ava@example.com`, `ben@example.com`,
+`carla@example.com`, `devin@example.com`, `elena@example.com`. They are absent
+after a data wipe; use the Signup link to add a new user.
+
+## Pages
+
+- **`/login`** — a `Welcome to NFL Picks !!!` banner in place of the normal topbar
+  and its bottom rule, email entry, a Login button, a Signup link that reveals a
+  form for adding a user to `nfl.app_user`, and a rail of all 32 team logos.
+  Pressing Login or Enter with an unknown email opens the signup panel, copies the
+  email, and asks for a display name. New users are signed in automatically after
+  signup.
+- **`/picks`** — a horizontal week strip with the current week auto-selected,
+  and the selected week's games listed vertically below it. Selecting a game
+  shows its final score/winner (completed) or current line (scheduled), the pick
+  form for an upcoming game with odds, and the logged-in user's cached picks for
+  that game. Wagers are chosen in $5 increments. Requires a cached user. The
+  signed-in user's current balance is shown at the top.
+- **`/leaderboard`** — KPI cards and top-three highlights per week and overall.
+  Viewable from cached data; the login banner has no navigation links. The
+  signed-in user's current balance is shown at the top, and the signed-in user
+  is always listed in the Overall highlight and in each week where they have a row.
+
+Highlights show `Avg Bet` immediately after `Wins–Losses`. Overall highlights show
+current balance (starting at $100,000 plus settled pick results).
+The API also rejects wagers that are not multiples of $5 for new picks.
+The normal topbar uses `Login` for the sign-in route and `Picks` when signed in;
+`/login` replaces it with the welcome banner. When signed in, `Refresh` fetches
+latest scores/odds into Postgres, settles completed games, and syncs the latest
+data to the browser cache.
+Logging out clears only `currentUser`; cached picks and standings remain.
+
+## Team logos
+
+Source logo PNGs (128×128 web size) live in `web/logos/`. `db/import_team_logos.js`
+loads them into `nfl.team.logo_image` / `logo_mime_type` in Postgres.
+
+The web app does not request `/logos/*.png`. After account creation (and also on
+login when the local cache is empty), it downloads logos once from
+`GET /api/team-logos` and stores them in IndexedDB as blobs. UI components render
+logos from those cached blobs, with abbreviation fallbacks when a logo is
+missing. The login rail uses cached teams when available and falls back to a
+built-in 32-team list when the teams table is empty.
+
+Source: `/home/charlesr/Downloads/NFL_logos` (32 transparent 512×512 PNGs).
+To regenerate the 128×128 web copies:
+
+```bash
+for f in /home/charlesr/Downloads/NFL_logos/*.png; do
+  magick "$f" -resize 128x128 "web/logos/$(basename "$f")"
+done
+```
+
+## What is stored in IndexedDB
+
+Database: `nfl_picks_cache`, version 3.
+
+- `currentUser` — the logged-in user's id, email, and display name. Session only;
+  only one session row is kept.
+- `users` — all active demo users.
+- `picks` — picks cached in this browser, persisted across logout and user
+  switch. The picks page shows only the signed-in user's picks.
+- `games`, `teams`, `oddsQuotes` — public schedule and current odds.
+- `teamLogos` — NFL logo image blobs downloaded once from Postgres and reused
+  across sessions.
+- `leaderboard` — all rows from `nfl.leaderboard` (`week`, `season`, `all_time`).
+- `syncMeta` — schema version, last sync time, and server revision.
+
+The first load takes one full snapshot. Later loads request only rows changed
+since the stored revision. If games are cached but teams are missing, the client
+refetches a full snapshot because team rows are not sent incrementally; full
+snapshots preserve the active session when that user still exists. New picks are
+posted to the server; the server returns the saved rows and a fresh leaderboard
+snapshot, which the client merges locally.
+The full leaderboard and the compact highlights are both queries over the same
+`leaderboard` store.
+
+## API
+
+- `POST /api/login` — `{ email }`
+- `POST /api/users` — `{ email, displayName }`; creates a new active user
+- `GET /api/bootstrap` — full snapshot without a session user
+- `GET /api/me/bootstrap?email=...` — full snapshot with a session user
+- `GET /api/sync?since=<revision>` — changed/new rows, tombstones, and leaderboard
+- `GET /api/team-logos` — team logo images (base64) for one-time IndexedDB caching
+- `POST /api/picks` — `{ email, gameId, picks: [...] }`; returns saved rows
+- `POST /api/settle` — runs `nfl.settle_completed_games()`
+
+Set `DATABASE_URL` to point at a different Postgres/Neon database. Migrations
+use the direct/unpooled URL; the app should use the pooled URL on Neon.
