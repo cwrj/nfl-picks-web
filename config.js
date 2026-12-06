@@ -1,7 +1,11 @@
-// Deployment-time config. Set apiBaseUrl to the API server origin when the
-// static web app is hosted on a different server, e.g. "https://api.example.com".
-// Leave empty for same-origin local development (Express serves web + API).
+// Deployment-time config.
+// apiBaseUrl: API server origin when static web is hosted separately.
+//   Example: "https://api.example.com"
+// basePath: URL base path for GitHub Pages project hosting (no trailing slash).
 window.NFL_CONFIG = Object.assign(
-  { apiBaseUrl: '' },
+  {
+    apiBaseUrl: '',
+    basePath: '/nfl-picks-web',
+  },
   window.NFL_CONFIG || {}
 );

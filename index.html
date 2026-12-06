@@ -14,6 +14,16 @@
     <main id="page" class="page"></main>
   </div>
 
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var p = params.get('p');
+      if (!p) return;
+      // Restore deep-linked SPA route after 404.html redirect.
+      var base = window.location.pathname.replace(/\/$/, '');
+      window.history.replaceState(null, '', base + p);
+    })();
+  </script>
   <script src="config.js"></script>
   <script src="idb.js"></script>
   <script src="app.js"></script>

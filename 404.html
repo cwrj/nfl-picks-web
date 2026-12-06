@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Redirecting…</title>
+  <script>
+    (function () {
+      var l = window.location;
+      // GitHub project pages serve the app under /<repo>/.
+      // Preserve the requested route and let index.html restore it.
+      var parts = l.pathname.split('/').filter(Boolean);
+      var repo = parts.length ? '/' + parts[0] : '';
+      var route = l.pathname.slice(repo.length) || '/';
+      var target = l.protocol + '//' + l.host + repo + '/?p=' +
+        encodeURIComponent(route + l.search + l.hash);
+      l.replace(target);
+    })();
+  </script>
+</head>
+<body></body>
+</html>

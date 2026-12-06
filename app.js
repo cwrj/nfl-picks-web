@@ -10,6 +10,43 @@ function apiUrl(path) {
   return `${API_BASE}${p.startsWith('/') ? p : `/${p}`}`;
 }
 
+function normalizeBasePath(value) {
+  let base = String(value || '').trim();
+  if (!base || base === '/') return '';
+  if (!base.startsWith('/')) base = `/${base}`;
+  return base.replace(/\/+$/, '');
+}
+
+function detectBasePath() {
+  const configured = normalizeBasePath(window.NFL_CONFIG && window.NFL_CONFIG.basePath);
+  if (configured) return configured;
+  // GitHub project pages: https://<user>.github.io/<repo>/...
+  if (/\.github\.io$/i.test(location.hostname)) {
+    const first = location.pathname.split('/').filter(Boolean)[0];
+    return first ? `/${first}` : '';
+  }
+  return '';
+}
+
+const APP_BASE_PATH = detectBasePath();
+
+function appPath(path = '/') {
+  const p = String(path || '/');
+  const normalized = p.startsWith('/') ? p : `/${p}`;
+  if (!APP_BASE_PATH) return normalized;
+  if (normalized === '/') return `${APP_BASE_PATH}/`;
+  return `${APP_BASE_PATH}${normalized}`;
+}
+
+function routePathFromLocation() {
+  const path = location.pathname || '/';
+  if (APP_BASE_PATH && path.startsWith(APP_BASE_PATH)) {
+    const rest = path.slice(APP_BASE_PATH.length) || '/';
+    return rest.startsWith('/') ? rest : `/${rest}`;
+  }
+  return path || '/';
+}
+
 const logoUrlById = new Map();
 
 const LOGO_TEAMS = [
@@ -1401,7 +1438,7 @@ window.addEventListener('popstate', () => {
         console.warn('Could not cache team logos', logoError);
       }
     }
-    if (location.pathname === '/') navigate('/login', true);
+    if (routePathFromLocation() === '/') navigate('/login', true);
     else await renderRoute();
   } catch (error) {
     setStatus(`Could not sync the local cache: ${error.message}`, true);

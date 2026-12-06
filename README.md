@@ -11,6 +11,13 @@ npm start
 # open http://127.0.0.1:3000 → /login
 ```
 
+## Deploy as static site
+
+- Set `config.js` `apiBaseUrl` to your API origin.
+- For GitHub Pages project URL hosting (`https://<user>.github.io/<repo>/`), set `basePath` to `/<repo>` (or leave empty to auto-detect on `github.io`).
+- GitHub Pages SPA support: `404.html` + the redirect-restore script in `index.html` preserve `/login`, `/picks`, `/leaderboard` deep links.
+
+
 Demo accounts from the sample seed: `ava@example.com`, `ben@example.com`,
 `carla@example.com`, `devin@example.com`, `elena@example.com`. They are absent
 after a data wipe; use the Signup link to add a new user.
