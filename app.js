@@ -1354,6 +1354,10 @@ async function refreshData() {
     const pickCount = currentCache ? currentCache.picks.length : 0;
     const boardCount = currentCache ? currentCache.board.length : 0;
     const queued = Number(body.enrichmentQueued || 0);
+    if (body && body.skipped) {
+      setStatus(`Refresh skipped: ${body.warning || 'No new data from ESPN.'} Synced ${pickCount} picks and ${boardCount} standings rows.`, true);
+      return;
+    }
     setStatus(
       `Updated ${body.updatedGames || 0} games / ${body.updatedQuotes || 0} odds rows, settled ${body.settled || 0} picks. Synced ${pickCount} picks and ${boardCount} standings rows.${queued ? ` Filling missing odds in background (${queued} games)…` : ''}`
     );
