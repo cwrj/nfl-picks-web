@@ -4,7 +4,7 @@
 // basePath: URL base path for GitHub Pages project hosting (no trailing slash).
 window.NFL_CONFIG = Object.assign(
   {
-    apiBaseUrl: '',
+    apiBaseUrl: 'https://nfl-picks-api.bonto.page',
     basePath: '/nfl-picks-web',
   },
   window.NFL_CONFIG || {}
