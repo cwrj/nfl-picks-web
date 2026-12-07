@@ -204,6 +204,73 @@ async function errorText(response) {
   }
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function shouldRetryFetchError(error) {
+  const msg = String((error && error.message) || error || '');
+  return (
+    msg === 'Load failed' ||
+    msg === 'Failed to fetch' ||
+    /NetworkError|network|waking up|Server unavailable|Unexpected response from API/i.test(msg)
+  );
+}
+
+async function fetchJsonWithWake(url, options = {}, config = {}) {
+  const retries = Number(config.retries ?? 8);
+  const delayMs = Number(config.delayMs ?? 2500);
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    try {
+      const response = await fetch(url, options);
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+      // Bonto sleeping apps can return an HTML "Starting..." wake page (200) or
+      // transient gateway HTML errors. Retry instead of failing JSON parsing.
+      if (contentType.includes('text/html')) {
+        lastError = new Error('API is waking up. Please try again.');
+        if (attempt < retries) {
+          await sleep(delayMs);
+          continue;
+        }
+        throw lastError;
+      }
+
+      if ([502, 503, 504].includes(response.status)) {
+        lastError = new Error(`Server unavailable (${response.status})`);
+        if (attempt < retries) {
+          await sleep(delayMs);
+          continue;
+        }
+      }
+
+      if (!response.ok) throw new Error(await errorText(response));
+
+      try {
+        return await response.json();
+      } catch (_) {
+        lastError = new Error('Unexpected response from API. Please try again.');
+        if (attempt < retries) {
+          await sleep(delayMs);
+          continue;
+        }
+        throw lastError;
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error || 'Request failed'));
+      if (shouldRetryFetchError(lastError) && attempt < retries) {
+        await sleep(delayMs);
+        continue;
+      }
+      throw lastError;
+    }
+  }
+
+  throw lastError || new Error('Request failed');
+}
+
 function slugify(name) {
   return String(name || '')
     .toLowerCase()
@@ -1080,9 +1147,7 @@ async function ensureTeamLogosCached(force = false) {
   const existing = await window.NFL_IDB.getTeamLogos();
   if (!force && existing.length >= 32) return existing.length;
 
-  const response = await fetch(apiUrl('/api/team-logos'));
-  if (!response.ok) throw new Error(await errorText(response));
-  const payload = await response.json();
+  const payload = await fetchJsonWithWake(apiUrl('/api/team-logos'), {}, { retries: 6, delayMs: 2000 });
   const logos = (payload.logos || []).map((logo) => ({
     espnId: logo.espnId,
     abbreviation: logo.abbreviation,
@@ -1095,9 +1160,7 @@ async function ensureTeamLogosCached(force = false) {
 }
 
 async function bootstrap(email = currentEmail) {
-  const response = await fetch(apiUrl(`/api/me/bootstrap?email=${encodeURIComponent(email)}`));
-  if (!response.ok) throw new Error(await errorText(response));
-  const payload = await response.json();
+  const payload = await fetchJsonWithWake(apiUrl(`/api/me/bootstrap?email=${encodeURIComponent(email)}`), {}, { retries: 6, delayMs: 2000 });
   await window.NFL_IDB.replaceAll(payload);
   await loadCache();
   return payload;
@@ -1143,9 +1206,7 @@ async function syncNow() {
     (cache.games.length > 0 && cache.teams.length === 0);
 
   if (needsSnapshot) {
-    const response = await fetch(apiUrl('/api/bootstrap'));
-    if (!response.ok) throw new Error(await errorText(response));
-    const payload = await response.json();
+    const payload = await fetchJsonWithWake(apiUrl('/api/bootstrap'), {}, { retries: 10, delayMs: 2500 });
     await applySnapshot(payload);
     return payload;
   }
@@ -1153,9 +1214,7 @@ async function syncNow() {
   let since = Number(meta.revision) || 0;
   let payload = null;
   for (let page = 0; page < 20; page += 1) {
-    const response = await fetch(apiUrl(`/api/sync?since=${since}`));
-    if (!response.ok) throw new Error(await errorText(response));
-    payload = await response.json();
+    payload = await fetchJsonWithWake(apiUrl(`/api/sync?since=${since}`), {}, { retries: 10, delayMs: 2500 });
     if (payload.forceSnapshot) {
       await applySnapshot(payload);
     } else {
@@ -1317,13 +1376,15 @@ async function savePicks() {
 }
 
 async function refreshFromServer(mode = 'current') {
-  const response = await fetch(apiUrl('/api/refresh'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode }),
-  });
-  if (!response.ok) throw new Error(await errorText(response));
-  const payload = await response.json();
+  const payload = await fetchJsonWithWake(
+    apiUrl('/api/refresh'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    },
+    { retries: 6, delayMs: 2000 }
+  );
 
   // New async refresh flow (Bonto gateway can 502 long sync requests).
   if (payload && (payload.status === 'running' || payload.status === 'completed' || payload.status === 'failed') && payload.jobId) {
@@ -1332,10 +1393,12 @@ async function refreshFromServer(mode = 'current') {
 
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      const statusRes = await fetch(apiUrl(`/api/refresh/status?jobId=${encodeURIComponent(payload.jobId)}`));
-      if (!statusRes.ok) throw new Error(await errorText(statusRes));
-      const status = await statusRes.json();
+      await sleep(2000);
+      const status = await fetchJsonWithWake(
+        apiUrl(`/api/refresh/status?jobId=${encodeURIComponent(payload.jobId)}`),
+        {},
+        { retries: 4, delayMs: 1500 }
+      );
       if (status.status === 'completed') return status;
       if (status.status === 'failed') throw new Error(status.error || 'Refresh failed');
     }
@@ -1464,7 +1527,11 @@ window.addEventListener('popstate', () => {
     if (routePathFromLocation() === '/') navigate('/login', true);
     else await renderRoute();
   } catch (error) {
-    setStatus(`Could not sync the local cache: ${error.message}`, true);
+    const msg = String((error && error.message) || error || 'Unknown error');
+    const friendly = /Load failed|Failed to fetch|NetworkError|network|waking up|Server unavailable|Unexpected response from API/i.test(msg)
+      ? `Could not reach the API right now (${msg}). If the API was sleeping, wait a moment and reload.`
+      : `Could not sync the local cache: ${msg}`;
+    setStatus(friendly, true);
     try {
       await renderRoute();
     } catch (renderError) {
