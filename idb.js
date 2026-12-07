@@ -1,7 +1,7 @@
 'use strict';
 
 const DB_NAME = 'nfl_picks_cache';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORES = [
   'currentUser',
   'users',
@@ -171,7 +171,13 @@ async function applyChanges(payload) {
 
   for (const deletion of payload.deletes || []) {
     const store = transaction.objectStore(deletion.store);
-    if (store) store.delete(deletion.id);
+    if (!store) continue;
+    if (deletion.onlyIfPresent) {
+      const existing = await requestToPromise(store.get(deletion.id));
+      if (existing) store.delete(deletion.id);
+    } else {
+      store.delete(deletion.id);
+    }
   }
 
   for (const change of payload.changes || []) {

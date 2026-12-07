@@ -1197,7 +1197,8 @@ async function applySnapshot(payload) {
   await clearStaleUser();
 }
 
-async function syncNow() {
+async function syncNow(options = {}) {
+  const email = options.email || currentEmail;
   const meta = await window.NFL_IDB.getSyncMeta();
   const cache = await loadCache();
   const needsSnapshot =
@@ -1206,7 +1207,10 @@ async function syncNow() {
     (cache.games.length > 0 && cache.teams.length === 0);
 
   if (needsSnapshot) {
-    const payload = await fetchJsonWithWake(apiUrl('/api/bootstrap'), {}, { retries: 10, delayMs: 2500 });
+    const path = email
+      ? `/api/me/bootstrap?email=${encodeURIComponent(email)}`
+      : '/api/bootstrap';
+    const payload = await fetchJsonWithWake(apiUrl(path), {}, { retries: 10, delayMs: 2500 });
     await applySnapshot(payload);
     return payload;
   }
@@ -1214,7 +1218,9 @@ async function syncNow() {
   let since = Number(meta.revision) || 0;
   let payload = null;
   for (let page = 0; page < 20; page += 1) {
-    payload = await fetchJsonWithWake(apiUrl(`/api/sync?since=${since}`), {}, { retries: 10, delayMs: 2500 });
+    const qs = new URLSearchParams({ since: String(since) });
+    if (email) qs.set('email', email);
+    payload = await fetchJsonWithWake(apiUrl(`/api/sync?${qs.toString()}`), {}, { retries: 10, delayMs: 2500 });
     if (payload.forceSnapshot) {
       await applySnapshot(payload);
     } else {
@@ -1302,14 +1308,36 @@ async function signIn(email, promptSignupOnMissing = false) {
       throw new Error(message);
     }
     const user = await response.json();
-    setStatus('Refreshing scores and odds…');
-    let refreshPayload = null;
-    try {
-      refreshPayload = await refreshFromServer('current');
-    } catch (refreshError) {
-      console.warn('Could not refresh from ESPN during login', refreshError);
-    }
-    await syncNow();
+
+    // Auto-refresh at login (kept), but don't block navigation on it.
+    setStatus('Syncing your picks…');
+    const refreshPromise = refreshFromServer('current')
+      .then(async (refreshPayload) => {
+        try {
+          await syncNow({ email: user.email });
+          await loadCache();
+          if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
+            scheduleBackgroundSync();
+          }
+          if (currentEmail === user.email) {
+            await renderRoute();
+            const queued = Number(refreshPayload?.enrichmentQueued || 0);
+            setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
+          }
+        } catch (e) {
+          console.warn('Post-login refresh sync failed', e);
+        }
+        return refreshPayload;
+      })
+      .catch((refreshError) => {
+        console.warn('Could not refresh from ESPN during login', refreshError);
+        if (currentEmail === user.email) {
+          setStatus(`Signed in as ${user.displayName}. Could not refresh scores right now.`, true);
+        }
+        return null;
+      });
+
+    await syncNow({ email: user.email });
     await window.NFL_IDB.setCurrentUser(user);
     currentEmail = user.email;
     try {
@@ -1318,11 +1346,9 @@ async function signIn(email, promptSignupOnMissing = false) {
     } catch (logoError) {
       console.warn('Could not cache team logos', logoError);
     }
-    setStatus(`Signed in as ${user.displayName}.`);
-    if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
-      scheduleBackgroundSync();
-    }
     navigate('/picks');
+    setStatus(`Signed in as ${user.displayName}. Refreshing scores in background…`);
+    void refreshPromise;
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -1511,21 +1537,36 @@ window.addEventListener('popstate', () => {
   renderRoute().catch((error) => setStatus(error.message, true));
 });
 
+function warmApi() {
+  // Cheap wake-up ping for sleeping Bonto app; no UI blocking.
+  fetch(apiUrl('/api/health'), { method: 'GET', cache: 'no-store' }).catch(() => {});
+}
+
 (async () => {
+  warmApi();
   try {
-    await loadCache();
-    await syncNow();
     const cache = await loadCache();
-    if (cache.user && !(await window.NFL_IDB.hasTeamLogos())) {
-      try {
-        await ensureTeamLogosCached();
-        await loadCache();
-      } catch (logoError) {
-        console.warn('Could not cache team logos', logoError);
-      }
-    }
     if (routePathFromLocation() === '/') navigate('/login', true);
     else await renderRoute();
+
+    // Sync in background so cached UI renders immediately.
+    (async () => {
+      try {
+        await syncNow({ email: (currentCache && currentCache.user && currentCache.user.email) || currentEmail });
+        const next = await loadCache();
+        if (next.user && !(await window.NFL_IDB.hasTeamLogos())) {
+          try {
+            await ensureTeamLogosCached();
+            await loadCache();
+          } catch (logoError) {
+            console.warn('Could not cache team logos', logoError);
+          }
+        }
+        await renderRoute();
+      } catch (error) {
+        console.warn('Background boot sync failed', error);
+      }
+    })();
   } catch (error) {
     const msg = String((error && error.message) || error || 'Unknown error');
     const friendly = /Load failed|Failed to fetch|NetworkError|network|waking up|Server unavailable|Unexpected response from API/i.test(msg)
