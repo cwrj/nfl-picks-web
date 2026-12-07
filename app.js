@@ -1323,7 +1323,26 @@ async function refreshFromServer(mode = 'current') {
     body: JSON.stringify({ mode }),
   });
   if (!response.ok) throw new Error(await errorText(response));
-  return response.json();
+  const payload = await response.json();
+
+  // New async refresh flow (Bonto gateway can 502 long sync requests).
+  if (payload && (payload.status === 'running' || payload.status === 'completed' || payload.status === 'failed') && payload.jobId) {
+    if (payload.status === 'completed') return payload;
+    if (payload.status === 'failed') throw new Error(payload.error || 'Refresh failed');
+
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const statusRes = await fetch(apiUrl(`/api/refresh/status?jobId=${encodeURIComponent(payload.jobId)}`));
+      if (!statusRes.ok) throw new Error(await errorText(statusRes));
+      const status = await statusRes.json();
+      if (status.status === 'completed') return status;
+      if (status.status === 'failed') throw new Error(status.error || 'Refresh failed');
+    }
+    throw new Error('Refresh is taking longer than expected. Try again in a moment.');
+  }
+
+  return payload;
 }
 
 function scheduleBackgroundSync() {
