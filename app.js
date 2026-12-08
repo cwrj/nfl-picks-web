@@ -535,7 +535,7 @@ function renderPicks(cache) {
   const heading = node('div', 'page-heading');
   heading.append(node('h1', '', 'Make picks'));
   const queuedCount = cache && cache.user ? queuedCountForUser(cache.user.id) : 0;
-  const queuedNote = queuedCount ? ` ${queuedCount} queued game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.` : '';
+  const queuedNote = queuedCount ? ` ${queuedCount} pending game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.` : '';
   heading.append(
     node(
       'p',
@@ -614,11 +614,11 @@ function renderPicksTable(cache, game) {
           money(pick.stakeAmount),
           pick.americanOddsAtPick,
           label(pick.lineValueAtPick),
-          'queued',
+          'pending',
           '—',
         ]);
       const wrap = node('div');
-      wrap.append(node('p', 'hint', 'Queued locally (not uploaded to Postgres yet).'));
+      wrap.append(node('p', 'hint', 'Pending upload (saved locally, not uploaded to Postgres yet).'));
       wrap.append(makeTable(['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'], rows));
       container.replaceChildren(wrap);
       return;
@@ -787,7 +787,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
 
   const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
   if (queued) {
-    form.append(emptyMessage(`Queued for upload (Week ${game.week}). It will upload on timeout, week change, refresh, or when all pickable games in the week are queued.`));
+    form.append(emptyMessage(`Pending upload (Week ${game.week}, saved locally). It will upload on timeout, week change, refresh, or when all pickable games in the week are queued.`));
   }
 
   if (!gameQuotes.length) {
@@ -838,7 +838,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
   }
 
   const actions = node('div', 'form-actions');
-  actions.append(headerButton('save-picks', queued ? 'Update queued picks' : 'Queue picks', 'btn primary'));
+  actions.append(headerButton('save-picks', 'Save picks', 'btn primary'));
   form.append(actions);
 }
 
@@ -1641,10 +1641,16 @@ async function maybeFlushCompletedWeek(game) {
   });
   if (!allCovered) return false;
 
-  const result = await flushQueuedPicks({ reason: 'week-complete', weekKey: targetWeekKey });
-  if (result && result.uploaded > 0) {
-    setStatus(`All pickable games for week ${game.week} were queued. Uploaded ${result.uploaded} picks to Postgres.`);
-  }
+  setStatus(`All pickable games for week ${game.week} are selected. Uploading pending picks in background…`);
+  void flushQueuedPicks({ reason: 'week-complete', weekKey: targetWeekKey })
+    .then((result) => {
+      if (result && result.uploaded > 0) {
+        setStatus(`Uploaded ${result.uploaded} pending picks for week ${game.week}.`);
+      }
+    })
+    .catch((error) => {
+      setStatus(`Background upload failed for week ${game.week}: ${error.message}`, true);
+    });
   return true;
 }
 
@@ -1687,9 +1693,9 @@ async function savePicks() {
     await renderRoute();
 
     const queuedCount = queuedCountForUser(user.id);
-    setStatus(`Queued picks for ${game.shortName || game.name}. ${queuedCount} queued game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.`);
+    setStatus(`Saved picks locally for ${game.shortName || game.name}. ${queuedCount} pending game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.`);
 
-    await maybeFlushCompletedWeek(game);
+    void maybeFlushCompletedWeek(game);
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -1856,15 +1862,21 @@ document.addEventListener('click', async (event) => {
     await signIn($('emailInput') ? $('emailInput').value.trim() : currentEmail, true);
   } else if (action === 'select-week') {
     const nextWeekKey = button.dataset.weekKey || '';
-    if (nextWeekKey !== selectedWeekKey) {
-      try {
-        const result = await flushQueuedPicks({ reason: 'week-change' });
-        if (result && result.uploaded > 0) {
-          setStatus(`Uploaded ${result.uploaded} queued picks before changing weeks.`);
-        }
-      } catch (error) {
-        setStatus(error.message, true);
-        return;
+    if (nextWeekKey && nextWeekKey !== selectedWeekKey) {
+      const pendingCount = currentCache?.user ? queuedCountForUser(currentCache.user.id) : 0;
+      if (pendingCount > 0) {
+        setStatus('Uploading pending picks in background…');
+        void flushQueuedPicks({ reason: 'week-change' })
+          .then((result) => {
+            if (result && result.uploaded > 0) {
+              setStatus(`Uploaded ${result.uploaded} pending picks in background.`);
+            } else if (currentCache?.user && queuedCountForUser(currentCache.user.id) === 0) {
+              // no-op
+            }
+          })
+          .catch((error) => {
+            setStatus(`Background upload failed: ${error.message}`, true);
+          });
       }
     }
     selectedWeekKey = nextWeekKey;
