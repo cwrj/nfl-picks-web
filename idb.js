@@ -1,7 +1,7 @@
 'use strict';
 
 const DB_NAME = 'nfl_picks_cache';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORES = [
   'currentUser',
   'users',
@@ -12,6 +12,7 @@ const STORES = [
   'leaderboard',
   'syncMeta',
   'teamLogos',
+  'queuedPicks',
 ];
 const DATA_STORES = [
   'users',
@@ -97,6 +98,12 @@ function openDb() {
 
       if (!db.objectStoreNames.contains('teamLogos')) {
         db.createObjectStore('teamLogos', { keyPath: 'espnId' });
+      }
+
+      if (!db.objectStoreNames.contains('queuedPicks')) {
+        const store = db.createObjectStore('queuedPicks', { keyPath: 'key' });
+        store.createIndex('by_user', 'userId');
+        store.createIndex('by_user_week', ['userId', 'weekKey']);
       }
     };
 
@@ -253,6 +260,36 @@ async function putTeamLogos(logos) {
   await transactionToPromise(transaction);
 }
 
+async function getQueuedPicks(userId) {
+  const db = await openDb();
+  const transaction = db.transaction('queuedPicks', 'readonly');
+  const store = transaction.objectStore('queuedPicks');
+  const rows = userId === undefined || userId === null || userId === ''
+    ? await requestToPromise(store.getAll())
+    : await requestToPromise(store.index('by_user').getAll(Number(userId)));
+  return (rows || []).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+async function putQueuedPick(record) {
+  const db = await openDb();
+  const transaction = db.transaction('queuedPicks', 'readwrite');
+  transaction.objectStore('queuedPicks').put(record);
+  await transactionToPromise(transaction);
+}
+
+async function deleteQueuedPicks(keys) {
+  const db = await openDb();
+  const transaction = db.transaction('queuedPicks', 'readwrite');
+  const store = transaction.objectStore('queuedPicks');
+  for (const key of keys || []) store.delete(key);
+  await transactionToPromise(transaction);
+}
+
+async function clearQueuedPicksForUser(userId) {
+  const rows = await getQueuedPicks(userId);
+  await deleteQueuedPicks(rows.map((row) => row.key));
+}
+
 async function clearAll() {
   const db = await openDb();
   const transaction = db.transaction(STORES, 'readwrite');
@@ -272,6 +309,10 @@ window.NFL_IDB = {
   getSyncMeta,
   setCurrentUser,
   clearUserScope,
+  getQueuedPicks,
+  putQueuedPick,
+  deleteQueuedPicks,
+  clearQueuedPicksForUser,
   getTeamLogos,
   hasTeamLogos,
   putTeamLogos,

@@ -96,6 +96,9 @@ let idleTimer = null;
 let lastActivityAt = Date.now();
 let idleLogoutInFlight = false;
 
+let queuedPicksByGame = new Map();
+let flushInFlight = null;
+
 function setStatus(message, isError = false) {
   const node = $('status');
   node.textContent = message;
@@ -338,6 +341,42 @@ function matchupNode(game, teamMap, variant = 'small') {
   return wrap;
 }
 
+function pickQueueKey(userId, gameId) {
+  return `${String(userId)}:${String(gameId)}`;
+}
+
+function queuedCountForUser(userId) {
+  if (userId === undefined || userId === null) return 0;
+  let count = 0;
+  for (const row of queuedPicksByGame.values()) {
+    if (Number(row.userId) === Number(userId)) count += 1;
+  }
+  return count;
+}
+
+function queuedRowsForUser(userId) {
+  if (userId === undefined || userId === null) return [];
+  return [...queuedPicksByGame.values()].filter((row) => Number(row.userId) === Number(userId));
+}
+
+function weekKeyFromParts(seasonYear, seasonTypeCode, week) {
+  return `${seasonYear}:${seasonTypeCode}:${week}`;
+}
+
+function weekKeyFromGame(game) {
+  return weekKeyFromParts(game.seasonYear, game.seasonTypeCode, game.week);
+}
+
+async function loadQueuedPicksForUser(userId) {
+  if (userId === undefined || userId === null) {
+    queuedPicksByGame = new Map();
+    return queuedPicksByGame;
+  }
+  const rows = await window.NFL_IDB.getQueuedPicks(userId);
+  queuedPicksByGame = new Map((rows || []).map((row) => [String(row.key), row]));
+  return queuedPicksByGame;
+}
+
 async function loadCache() {
   const [sessionUsers, users, picks, games, teams, quotes, board, meta, logos] = await Promise.all([
     window.NFL_IDB.getAll('currentUser'),
@@ -365,6 +404,7 @@ async function loadCache() {
     logos,
   };
   if (cache.user && !currentEmail) currentEmail = cache.user.email;
+  await loadQueuedPicksForUser(cache.user ? cache.user.id : null);
   currentCache = cache;
   return cache;
 }
@@ -494,11 +534,13 @@ function renderPicks(cache) {
   const page = node('section', 'picks-page');
   const heading = node('div', 'page-heading');
   heading.append(node('h1', '', 'Make picks'));
+  const queuedCount = cache && cache.user ? queuedCountForUser(cache.user.id) : 0;
+  const queuedNote = queuedCount ? ` ${queuedCount} queued game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.` : '';
   heading.append(
     node(
       'p',
       '',
-      `Every game by week. Select a game to see its result and all cached picks. ${userBalanceLabel(cache)}`
+      `Every game by week. Select a game to see its result and all cached picks. ${userBalanceLabel(cache)}${queuedNote}`
     )
   );
   page.append(heading);
@@ -560,6 +602,27 @@ function renderPicksTable(cache, game) {
     );
 
   if (!picks.length) {
+    const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
+    if (queued && Array.isArray(queued.picks) && queued.picks.length) {
+      const order = { spread: 1, total: 2, moneyline: 3 };
+      const rows = queued.picks
+        .slice()
+        .sort((a, b) => (order[a.marketType] || 99) - (order[b.marketType] || 99))
+        .map((pick) => [
+          pick.marketType,
+          pick.side,
+          money(pick.stakeAmount),
+          pick.americanOddsAtPick,
+          label(pick.lineValueAtPick),
+          'queued',
+          '—',
+        ]);
+      const wrap = node('div');
+      wrap.append(node('p', 'hint', 'Queued locally (not uploaded to Postgres yet).'));
+      wrap.append(makeTable(['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'], rows));
+      container.replaceChildren(wrap);
+      return;
+    }
     container.replaceChildren(emptyMessage('No picks cached for you for this game.'));
     return;
   }
@@ -710,6 +773,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
     form.append(emptyMessage('Sign in to save picks for this game.'));
     return;
   }
+
   const mine = cache.picks.filter(
     (pick) =>
       String(pick.gameId) === String(game.espnId) && Number(pick.userId) === Number(cache.user.id)
@@ -720,9 +784,24 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
     );
     return;
   }
+
+  const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
+  if (queued) {
+    form.append(emptyMessage(`Queued for upload (Week ${game.week}). It will upload on timeout, week change, refresh, or when all pickable games in the week are queued.`));
+  }
+
   if (!gameQuotes.length) {
     form.append(emptyMessage('Odds are not available for this game yet.'));
     return;
+  }
+
+  const queuedPrefSides = {};
+  const queuedPrefStakes = {};
+  if (queued && Array.isArray(queued.picks)) {
+    for (const p of queued.picks) {
+      queuedPrefSides[p.marketType] = p.side;
+      queuedPrefStakes[p.marketType] = String(Number(p.stakeAmount));
+    }
   }
 
   for (const market of ['spread', 'total', 'moneyline']) {
@@ -740,7 +819,8 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
       option.value = String(quote.id);
       select.append(option);
     }
-    const preferred = choices.find((q) => q.side === previousSides[market]);
+    const preferredSide = queuedPrefSides[market] || previousSides[market];
+    const preferred = choices.find((q) => q.side === preferredSide);
     if (preferred) select.value = String(preferred.id);
     row.append(select);
 
@@ -752,13 +832,13 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
       option.value = String(amount);
       stakeSelect.append(option);
     }
-    stakeSelect.value = previousStakes[market] || preferredStakeByMarket[market] || '100';
+    stakeSelect.value = queuedPrefStakes[market] || previousStakes[market] || preferredStakeByMarket[market] || '100';
     row.append(stakeSelect);
     form.append(row);
   }
 
   const actions = node('div', 'form-actions');
-  actions.append(headerButton('save-picks', 'Save picks', 'btn primary'));
+  actions.append(headerButton('save-picks', queued ? 'Update queued picks' : 'Queue picks', 'btn primary'));
   form.append(actions);
 }
 
@@ -1406,6 +1486,168 @@ async function signIn(email, promptSignupOnMissing = false) {
   }
 }
 
+function collectPickFormSelections(form, gameId) {
+  return ['spread', 'total', 'moneyline'].map((market) => {
+    const select = form.querySelector(`select[data-market="${market}"]`);
+    const stakeSelect = form.querySelector(`select[data-stake-market="${market}"]`);
+    const quoteId = Number(select ? select.value : NaN);
+    const quote = currentCache.quotes.find((q) => q.id === quoteId && String(q.gameId) === String(gameId));
+    if (!quote) throw new Error(`Missing ${market} quote for this game`);
+    const stakeAmount = Number(stakeSelect ? stakeSelect.value : NaN);
+    if (!Number.isFinite(stakeAmount) || stakeAmount <= 0 || stakeAmount % 5 !== 0) {
+      throw new Error(`Choose a wager in $5 increments for ${market}`);
+    }
+    return {
+      marketType: market,
+      side: quote.side,
+      oddsQuoteId: quote.id,
+      stakeAmount,
+      lineValueAtPick: quote.lineValue,
+      americanOddsAtPick: quote.americanOdds,
+    };
+  });
+}
+
+function gameHasServerPicks(cache, gameId, userId) {
+  return cache.picks.some((pick) => String(pick.gameId) === String(gameId) && Number(pick.userId) === Number(userId));
+}
+
+function isGamePickableForWeek(game, now = Date.now()) {
+  if (game.completed) return false;
+  const kickoff = Date.parse(game.kickoffAt);
+  // If kickoff is invalid, keep it pickable unless completed.
+  if (Number.isFinite(kickoff) && kickoff <= now) return false;
+  return true;
+}
+
+async function flushQueuedPicks(options = {}) {
+  if (flushInFlight) return flushInFlight;
+
+  const reason = options.reason || 'manual';
+  const requestedWeekKey = options.weekKey || null;
+
+  flushInFlight = (async () => {
+    const cache = currentCache || await loadCache();
+    const user = cache.user;
+    if (!user) return { uploaded: 0, skipped: 'no-user' };
+
+    const queuedRows = queuedRowsForUser(user.id);
+    if (!queuedRows.length) return { uploaded: 0, skipped: 'empty' };
+
+    const groups = new Map();
+    for (const row of queuedRows) {
+      if (requestedWeekKey && row.weekKey !== requestedWeekKey) continue;
+      const groupKey = row.weekKey || 'unknown';
+      if (!groups.has(groupKey)) groups.set(groupKey, []);
+      groups.get(groupKey).push(row);
+    }
+
+    const groupEntries = [...groups.entries()];
+    if (!groupEntries.length) return { uploaded: 0, skipped: 'no-matching-week' };
+
+    let uploadedPicks = 0;
+    const uploadedGameIds = [];
+    const errors = [];
+
+    for (const [weekKey, rows] of groupEntries) {
+      const items = rows.map((row) => ({
+        gameId: row.gameId,
+        picks: (row.picks || []).map((pick) => ({
+          marketType: pick.marketType,
+          side: pick.side,
+          oddsQuoteId: pick.oddsQuoteId,
+          stakeAmount: pick.stakeAmount,
+        })),
+      }));
+
+      try {
+        setStatus(`Uploading queued picks for ${weekKey === 'unknown' ? 'selected games' : `week ${weekKey.split(':').pop()}`}…`);
+        const response = await fetch(apiUrl('/api/picks/batch'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: user.email, items }),
+        });
+        if (!response.ok) {
+          const message = await errorText(response);
+          // If server says some games already exist, drop those queued rows so the rest can retry later.
+          let payload = null;
+          try { payload = JSON.parse(message); } catch (_) {}
+          if (response.status === 409 && payload && Array.isArray(payload.existingGameIds) && payload.existingGameIds.length) {
+            const existingKeys = payload.existingGameIds
+              .map((gameId) => pickQueueKey(user.id, gameId))
+              .filter((key) => queuedPicksByGame.has(key));
+            if (existingKeys.length) {
+              await window.NFL_IDB.deleteQueuedPicks(existingKeys);
+              for (const key of existingKeys) queuedPicksByGame.delete(key);
+            }
+          }
+          throw new Error((payload && payload.error) || message || `Batch upload failed (${response.status})`);
+        }
+
+        const payload = await response.json();
+        await window.NFL_IDB.applyChanges({
+          changes: (payload.picks || []).map((row) => ({ store: 'picks', row })),
+          leaderboard: payload.leaderboard,
+          revision: payload.revision,
+          syncedAt: new Date().toISOString(),
+        });
+
+        const keysToDelete = rows.map((row) => row.key);
+        await window.NFL_IDB.deleteQueuedPicks(keysToDelete);
+        for (const key of keysToDelete) queuedPicksByGame.delete(key);
+
+        uploadedPicks += Number(payload.inserted || 0);
+        uploadedGameIds.push(...(payload.gameIds || rows.map((r) => r.gameId)));
+      } catch (error) {
+        errors.push({ weekKey, message: error.message || String(error) });
+      }
+    }
+
+    if (uploadedGameIds.length) {
+      await loadCache();
+      await renderRoute();
+    }
+
+    if (errors.length) {
+      const first = errors[0];
+      const suffix = errors.length > 1 ? ` (+${errors.length - 1} more)` : '';
+      throw new Error(`Queued picks upload failed for ${first.weekKey}: ${first.message}${suffix}`);
+    }
+
+    return { uploaded: uploadedPicks, gameIds: uploadedGameIds, reason };
+  })();
+
+  try {
+    return await flushInFlight;
+  } finally {
+    flushInFlight = null;
+  }
+}
+
+async function maybeFlushCompletedWeek(game) {
+  if (!game || !currentCache || !currentCache.user) return false;
+  const userId = currentCache.user.id;
+  const targetWeekKey = weekKeyFromGame(game);
+  const queuedRows = queuedRowsForUser(userId).filter((row) => row.weekKey === targetWeekKey);
+  if (!queuedRows.length) return false;
+
+  const weekGames = currentCache.games.filter((g) => weekKeyFromGame(g) === targetWeekKey);
+  const pickableGames = weekGames.filter((g) => isGamePickableForWeek(g));
+  if (!pickableGames.length) return false;
+
+  const allCovered = pickableGames.every((g) => {
+    const gameId = String(g.espnId);
+    return gameHasServerPicks(currentCache, gameId, userId) || queuedPicksByGame.has(pickQueueKey(userId, gameId));
+  });
+  if (!allCovered) return false;
+
+  const result = await flushQueuedPicks({ reason: 'week-complete', weekKey: targetWeekKey });
+  if (result && result.uploaded > 0) {
+    setStatus(`All pickable games for week ${game.week} were queued. Uploaded ${result.uploaded} picks to Postgres.`);
+  }
+  return true;
+}
+
 async function savePicks() {
   const form = $('pickForm');
   if (!form || !selectedGameId) {
@@ -1413,41 +1655,41 @@ async function savePicks() {
     return;
   }
   try {
-    const picks = ['spread', 'total', 'moneyline'].map((market) => {
-      const select = form.querySelector(`select[data-market="${market}"]`);
-      const stakeSelect = form.querySelector(`select[data-stake-market="${market}"]`);
-      const quoteId = Number(select.value);
-      const quote = currentCache.quotes.find((q) => q.id === quoteId && String(q.gameId) === selectedGameId);
-      if (!quote) throw new Error(`Missing ${market} quote for this game`);
-      const stakeAmount = Number(stakeSelect.value);
-      if (!Number.isFinite(stakeAmount) || stakeAmount <= 0 || stakeAmount % 5 !== 0) {
-        throw new Error(`Choose a wager in $5 increments for ${market}`);
-      }
-      return {
-        marketType: market,
-        side: quote.side,
-        oddsQuoteId: quote.id,
-        stakeAmount,
-      };
-    });
+    if (!currentCache || !currentCache.user) throw new Error('Sign in to save picks.');
+    const user = currentCache.user;
+    const game = currentCache.games.find((g) => String(g.espnId) === String(selectedGameId));
+    if (!game) throw new Error('Selected game not found in cache');
+    if (game.completed) throw new Error('This game is final. Picks are closed.');
+    if (gameHasServerPicks(currentCache, game.espnId, user.id)) {
+      throw new Error('Picks already exist for this user and game.');
+    }
 
-    setStatus('Saving picks…');
-    const response = await fetch(apiUrl('/api/picks'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: currentEmail, gameId: selectedGameId, picks }),
-    });
-    if (!response.ok) throw new Error(await errorText(response));
-    const payload = await response.json();
-    await window.NFL_IDB.applyChanges({
-      changes: (payload.picks || []).map((row) => ({ store: 'picks', row })),
-      leaderboard: payload.leaderboard,
-      revision: payload.revision,
-      syncedAt: new Date().toISOString(),
-    });
+    const picks = collectPickFormSelections(form, selectedGameId);
+    const key = pickQueueKey(user.id, game.espnId);
+    const existing = queuedPicksByGame.get(key);
+    const record = {
+      key,
+      userId: Number(user.id),
+      email: user.email,
+      gameId: String(game.espnId),
+      seasonYear: Number(game.seasonYear),
+      seasonTypeCode: Number(game.seasonTypeCode),
+      week: Number(game.week),
+      weekKey: weekKeyFromGame(game),
+      picks,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await window.NFL_IDB.putQueuedPick(record);
+    queuedPicksByGame.set(key, record);
     await loadCache();
-    setStatus(`Saved three picks. ${currentCache.picks.length} picks cached.`);
     await renderRoute();
+
+    const queuedCount = queuedCountForUser(user.id);
+    setStatus(`Queued picks for ${game.shortName || game.name}. ${queuedCount} queued game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.`);
+
+    await maybeFlushCompletedWeek(game);
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -1506,20 +1748,23 @@ function scheduleBackgroundSync() {
 }
 
 async function refreshData() {
-  setStatus('Refreshing scores, odds, and standings…');
+  setStatus('Uploading any queued picks before refresh…');
   try {
+    const flushResult = await flushQueuedPicks({ reason: 'refresh' });
+    setStatus('Refreshing scores, odds, and standings…');
     const body = await refreshFromServer('current');
     await syncNow();
     await renderRoute();
     const pickCount = currentCache ? currentCache.picks.length : 0;
     const boardCount = currentCache ? currentCache.board.length : 0;
     const queued = Number(body.enrichmentQueued || 0);
+    const uploadedPrefix = flushResult && flushResult.uploaded ? `Uploaded ${flushResult.uploaded} queued picks. ` : '';
     if (body && body.skipped) {
-      setStatus(`Refresh skipped: ${body.warning || 'No new data from ESPN.'} Synced ${pickCount} picks and ${boardCount} standings rows.`, true);
+      setStatus(`${uploadedPrefix}Refresh skipped: ${body.warning || 'No new data from ESPN.'} Synced ${pickCount} picks and ${boardCount} standings rows.`, true);
       return;
     }
     setStatus(
-      `Updated ${body.updatedGames || 0} games / ${body.updatedQuotes || 0} odds rows, settled ${body.settled || 0} picks. Synced ${pickCount} picks and ${boardCount} standings rows.${queued ? ` Filling missing odds in background (${queued} games)…` : ''}`
+      `${uploadedPrefix}Updated ${body.updatedGames || 0} games / ${body.updatedQuotes || 0} odds rows, settled ${body.settled || 0} picks. Synced ${pickCount} picks and ${boardCount} standings rows.${queued ? ` Filling missing odds in background (${queued} games)…` : ''}`
     );
     if (queued) scheduleBackgroundSync();
   } catch (error) {
@@ -1527,14 +1772,30 @@ async function refreshData() {
   }
 }
 
-async function logOut(message = 'Logged out. Cached picks and standings stay in this browser.') {
+async function logOut(message = 'Logged out. Cached picks and standings stay in this browser.', options = {}) {
   clearIdleTimer();
   idleLogoutInFlight = false;
+  const skipFlush = Boolean(options.skipFlush);
+  let finalMessage = message;
+
+  if (!skipFlush && currentCache && currentCache.user && queuedCountForUser(currentCache.user.id) > 0) {
+    try {
+      const result = await flushQueuedPicks({ reason: 'logout' });
+      if (result && result.uploaded > 0) {
+        finalMessage = `${message} Uploaded ${result.uploaded} queued picks before logout.`;
+      }
+    } catch (error) {
+      finalMessage = `${message} Queued picks were not uploaded (${error.message}). They are still queued on this device.`;
+    }
+  }
+
   await window.NFL_IDB.clearUserScope();
   currentEmail = '';
   selectedGameId = '';
+  selectedWeekKey = '';
+  await loadCache();
   navigate('/login');
-  setStatus(message);
+  setStatus(finalMessage);
 }
 
 function handleUserActivity() {
@@ -1594,7 +1855,19 @@ document.addEventListener('click', async (event) => {
   if (action === 'login') {
     await signIn($('emailInput') ? $('emailInput').value.trim() : currentEmail, true);
   } else if (action === 'select-week') {
-    selectedWeekKey = button.dataset.weekKey;
+    const nextWeekKey = button.dataset.weekKey || '';
+    if (nextWeekKey !== selectedWeekKey) {
+      try {
+        const result = await flushQueuedPicks({ reason: 'week-change' });
+        if (result && result.uploaded > 0) {
+          setStatus(`Uploaded ${result.uploaded} queued picks before changing weeks.`);
+        }
+      } catch (error) {
+        setStatus(error.message, true);
+        return;
+      }
+    }
+    selectedWeekKey = nextWeekKey;
     selectedGameId = '';
     renderGameArea(currentCache);
   } else if (action === 'select-game') {
