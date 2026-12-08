@@ -91,6 +91,11 @@ let currentCache = null;
 const preferredStakeByMarket = { spread: '100', total: '100', moneyline: '100' };
 let backgroundSyncTimer = null;
 
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+let idleTimer = null;
+let lastActivityAt = Date.now();
+let idleLogoutInFlight = false;
+
 function setStatus(message, isError = false) {
   const node = $('status');
   node.textContent = message;
@@ -1100,6 +1105,49 @@ function renderLeaderboard(cache) {
   return page;
 }
 
+function isProtectedPath(path = routePathFromLocation()) {
+  return path === '/picks' || path === '/leaderboard';
+}
+
+function hasActiveSession() {
+  return Boolean(currentEmail || (currentCache && currentCache.user));
+}
+
+function clearIdleTimer() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleTimer() {
+  clearIdleTimer();
+  const path = routePathFromLocation();
+  if (!isProtectedPath(path) || !hasActiveSession()) return;
+
+  const remaining = IDLE_TIMEOUT_MS - (Date.now() - lastActivityAt);
+  if (remaining <= 0) {
+    if (!idleLogoutInFlight) {
+      idleLogoutInFlight = true;
+      void logOut('Signed out after 30 minutes of inactivity.').finally(() => {
+        idleLogoutInFlight = false;
+      });
+    }
+    return;
+  }
+
+  idleTimer = setTimeout(() => {
+    scheduleIdleTimer();
+  }, Math.min(remaining, 60 * 1000));
+}
+
+function markUserActivity() {
+  const now = Date.now();
+  if (now - lastActivityAt < 5000) return;
+  lastActivityAt = now;
+  if (isProtectedPath() && hasActiveSession()) scheduleIdleTimer();
+}
+
 function navigate(path, replace = false) {
   if (replace) history.replaceState({}, '', path);
   else history.pushState({}, '', path);
@@ -1107,7 +1155,7 @@ function navigate(path, replace = false) {
 }
 
 async function renderRoute() {
-  const path = location.pathname;
+  const path = routePathFromLocation();
   if (!['/login', '/picks', '/leaderboard'].includes(path)) {
     navigate('/login', true);
     return;
@@ -1122,6 +1170,9 @@ async function renderRoute() {
     navigate('/login', true);
     return;
   }
+
+  if (path === '/login' || !cache.user) clearIdleTimer();
+  else scheduleIdleTimer();
 
   renderHeader(cache, path);
   const page = $('page');
@@ -1340,6 +1391,7 @@ async function signIn(email, promptSignupOnMissing = false) {
     await syncNow({ email: user.email });
     await window.NFL_IDB.setCurrentUser(user);
     currentEmail = user.email;
+    lastActivityAt = Date.now();
     try {
       await ensureTeamLogosCached();
       await loadCache();
@@ -1475,12 +1527,48 @@ async function refreshData() {
   }
 }
 
-async function logOut() {
+async function logOut(message = 'Logged out. Cached picks and standings stay in this browser.') {
+  clearIdleTimer();
+  idleLogoutInFlight = false;
   await window.NFL_IDB.clearUserScope();
   currentEmail = '';
   selectedGameId = '';
   navigate('/login');
-  setStatus('Logged out. Cached picks and standings stay in this browser.');
+  setStatus(message);
+}
+
+function handleUserActivity() {
+  markUserActivity();
+}
+
+function installIdleActivityListeners() {
+  const events = ['pointerdown', 'keydown', 'touchstart', 'scroll', 'click'];
+  for (const name of events) {
+    document.addEventListener(name, handleUserActivity, { passive: true, capture: true });
+  }
+
+  const recheckIdle = () => {
+    if (document.visibilityState === 'hidden') return;
+    const path = routePathFromLocation();
+    if (!isProtectedPath(path) || !hasActiveSession()) {
+      clearIdleTimer();
+      return;
+    }
+    const elapsed = Date.now() - lastActivityAt;
+    if (elapsed >= IDLE_TIMEOUT_MS) {
+      if (!idleLogoutInFlight) {
+        idleLogoutInFlight = true;
+        void logOut('Signed out after 30 minutes of inactivity.').finally(() => {
+          idleLogoutInFlight = false;
+        });
+      }
+      return;
+    }
+    scheduleIdleTimer();
+  };
+
+  document.addEventListener('visibilitychange', recheckIdle);
+  window.addEventListener('focus', recheckIdle);
 }
 
 document.addEventListener('click', async (event) => {
@@ -1536,6 +1624,8 @@ document.addEventListener('submit', async (event) => {
 window.addEventListener('popstate', () => {
   renderRoute().catch((error) => setStatus(error.message, true));
 });
+
+installIdleActivityListeners();
 
 function warmApi() {
   // Cheap wake-up ping for sleeping Bonto app; no UI blocking.
