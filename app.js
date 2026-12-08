@@ -411,7 +411,7 @@ async function loadCache() {
 
 function headerLink(path, text, currentPath) {
   const link = node('a', `nav-link${path === currentPath ? ' active' : ''}`, text);
-  link.href = path;
+  link.href = appPath(path);
   link.dataset.route = path;
   return link;
 }
@@ -1229,8 +1229,9 @@ function markUserActivity() {
 }
 
 function navigate(path, replace = false) {
-  if (replace) history.replaceState({}, '', path);
-  else history.pushState({}, '', path);
+  const url = appPath(path);
+  if (replace) history.replaceState({}, '', url);
+  else history.pushState({}, '', url);
   renderRoute().catch((error) => setStatus(error.message, true));
 }
 
