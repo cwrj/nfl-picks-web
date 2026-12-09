@@ -98,6 +98,8 @@ let idleLogoutInFlight = false;
 
 let queuedPicksByGame = new Map();
 let flushInFlight = null;
+let queuedFlushRetryTimer = null;
+let weekPinnedByUser = false;
 
 function setStatus(message, isError = false) {
   const node = $('status');
@@ -203,19 +205,28 @@ function emptyMessage(text) {
   return node('div', 'empty', text);
 }
 
-async function errorText(response) {
+async function readErrorPayload(response) {
+  let payload = null;
+  let text = '';
   try {
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
     if (contentType.includes('application/json')) {
-      const body = await response.json();
-      return body.error || response.statusText || `HTTP ${response.status}`;
+      payload = await response.json();
+      text = (payload && (payload.error || payload.message)) || '';
+    } else {
+      text = (await response.text()).slice(0, 200).trim();
+      if (/^<!doctype|^<html/i.test(text)) text = '';
     }
-    const text = (await response.text()).slice(0, 160).trim();
-    if (text && !/^<!doctype|^<html/i.test(text)) return text;
   } catch (_) {
     // ignore parse errors
   }
-  return response.statusText || `HTTP ${response.status}`;
+  const message = String(text || response.statusText || `HTTP ${response.status}`).trim();
+  return { message, payload };
+}
+
+async function errorText(response) {
+  const { message } = await readErrorPayload(response);
+  return message;
 }
 
 function sleep(ms) {
@@ -273,7 +284,13 @@ async function fetchJsonWithWake(url, options = {}, config = {}) {
         }
       }
 
-      if (!response.ok) throw new Error(await errorText(response));
+      if (!response.ok) {
+        const { message, payload } = await readErrorPayload(response);
+        const err = new Error(message);
+        err.status = response.status;
+        err.payload = payload;
+        throw err;
+      }
 
       try {
         return await response.json();
@@ -901,10 +918,27 @@ function renderGameArea(cache) {
   const groups = weekGroups(games);
   let game = games.find((g) => String(g.espnId) === selectedGameId) || null;
   if (game) selectedWeekKey = weekKey(game);
+
+  if (!weekPinnedByUser && !game) {
+    const preferred = currentWeekKey(groups);
+    if (preferred) selectedWeekKey = preferred;
+  }
+
   if (!groups.some((group) => group.key === selectedWeekKey)) {
     selectedWeekKey = currentWeekKey(groups);
   }
-  const activeGroup = groups.find((group) => group.key === selectedWeekKey) || groups[groups.length - 1];
+  let activeGroup = groups.find((group) => group.key === selectedWeekKey) || groups[groups.length - 1];
+
+  // If a stale/completed week was left selected (common after login cache render),
+  // auto-advance to the actual current week unless the user manually picked a week.
+  if (!weekPinnedByUser && !game) {
+    const preferred = currentWeekKey(groups);
+    const preferredGroup = groups.find((group) => group.key === preferred);
+    const activeHasOpenGames = activeGroup.games.some((g) => !g.completed);
+    if (preferredGroup && preferredGroup.key !== activeGroup.key && !activeHasOpenGames) {
+      activeGroup = preferredGroup;
+    }
+  }
   selectedWeekKey = activeGroup.key;
 
   if (!game || weekKey(game) !== activeGroup.key) {
@@ -1497,6 +1531,7 @@ async function signIn(email, promptSignupOnMissing = false) {
     await window.NFL_IDB.setCurrentUser(user);
     currentEmail = user.email;
     lastActivityAt = Date.now();
+    weekPinnedByUser = false;
     await loadCache();
     navigate('/picks');
     setStatus(`Signed in as ${user.displayName}. Syncing your picks…`);
@@ -1511,7 +1546,24 @@ async function signIn(email, promptSignupOnMissing = false) {
         });
         await loadCache();
         await renderRoute();
-        if (currentEmail === user.email) setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
+        if (currentEmail === user.email) {
+          const pendingCount = queuedCountForUser(user.id);
+          if (pendingCount > 0) {
+            setStatus(`Signed in as ${user.displayName}. ${pendingCount} pending pick${pendingCount === 1 ? '' : 's'} uploading in background…`);
+            void flushQueuedPicks({ reason: 'boot-resume' })
+              .then((result) => {
+                if (currentEmail !== user.email) return;
+                if (result && result.uploaded > 0) setStatus(`Signed in as ${user.displayName}. Uploaded ${result.uploaded} pending picks.`);
+              })
+              .catch((error) => {
+                if (currentEmail !== user.email) return;
+                setStatus(`Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`, true);
+                scheduleQueuedFlushRetry('boot-resume-retry');
+              });
+          } else {
+            setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
+          }
+        }
 
         try {
           const refreshPayload = await refreshFromServer('current');
@@ -1596,6 +1648,31 @@ function isGamePickableForWeek(game, now = Date.now()) {
   return true;
 }
 
+function clearQueuedFlushRetry() {
+  if (queuedFlushRetryTimer) {
+    clearTimeout(queuedFlushRetryTimer);
+    queuedFlushRetryTimer = null;
+  }
+}
+
+function scheduleQueuedFlushRetry(reason = 'retry') {
+  if (queuedFlushRetryTimer) return;
+  queuedFlushRetryTimer = setTimeout(async () => {
+    queuedFlushRetryTimer = null;
+    try {
+      const cache = currentCache || await loadCache();
+      if (!cache.user) return;
+      if (queuedCountForUser(cache.user.id) === 0) return;
+      const result = await flushQueuedPicks({ reason });
+      if (result && result.uploaded > 0) {
+        setStatus(`Uploaded ${result.uploaded} pending picks in background.`);
+      }
+    } catch (error) {
+      console.warn('Queued picks retry failed', error);
+    }
+  }, 15000);
+}
+
 async function flushQueuedPicks(options = {}) {
   if (flushInFlight) return flushInFlight;
 
@@ -1637,30 +1714,24 @@ async function flushQueuedPicks(options = {}) {
       }));
 
       try {
-        setStatus(`Uploading queued picks for ${weekKey === 'unknown' ? 'selected games' : `week ${weekKey.split(':').pop()}`}…`);
-        const response = await fetch(apiUrl('/api/picks/batch'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: user.email, items }),
-        });
-        if (!response.ok) {
-          const message = await errorText(response);
-          // If server says some games already exist, drop those queued rows so the rest can retry later.
-          let payload = null;
-          try { payload = JSON.parse(message); } catch (_) {}
-          if (response.status === 409 && payload && Array.isArray(payload.existingGameIds) && payload.existingGameIds.length) {
-            const existingKeys = payload.existingGameIds
-              .map((gameId) => pickQueueKey(user.id, gameId))
-              .filter((key) => queuedPicksByGame.has(key));
-            if (existingKeys.length) {
-              await window.NFL_IDB.deleteQueuedPicks(existingKeys);
-              for (const key of existingKeys) queuedPicksByGame.delete(key);
-            }
+        const label = weekKey === 'unknown' ? 'Uploading pending picks' : `Uploading pending picks for week ${weekKey.split(':').pop()}`;
+        setStatus(`${label}…`);
+        const payload = await fetchJsonWithWake(
+          apiUrl('/api/picks/batch'),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: user.email, items }),
+          },
+          {
+            retries: 6,
+            delayMs: 2500,
+            timeoutMs: 20000,
+            label,
+            onStatus: (msg) => setStatus(msg),
           }
-          throw new Error((payload && payload.error) || message || `Batch upload failed (${response.status})`);
-        }
+        );
 
-        const payload = await response.json();
         await window.NFL_IDB.applyChanges({
           changes: (payload.picks || []).map((row) => ({ store: 'picks', row })),
           leaderboard: payload.leaderboard,
@@ -1675,7 +1746,26 @@ async function flushQueuedPicks(options = {}) {
         uploadedPicks += Number(payload.inserted || 0);
         uploadedGameIds.push(...(payload.gameIds || rows.map((r) => r.gameId)));
       } catch (error) {
-        errors.push({ weekKey, message: error.message || String(error) });
+        // If server says some games already exist, drop those queued rows so they don't block future batches.
+        const existingGameIds = error && error.payload && Array.isArray(error.payload.existingGameIds)
+          ? error.payload.existingGameIds
+          : [];
+        if (error && Number(error.status) === 409 && existingGameIds.length) {
+          const existingKeys = existingGameIds
+            .map((gameId) => pickQueueKey(user.id, gameId))
+            .filter((key) => queuedPicksByGame.has(key));
+          if (existingKeys.length) {
+            await window.NFL_IDB.deleteQueuedPicks(existingKeys);
+            for (const key of existingKeys) queuedPicksByGame.delete(key);
+            await loadCache();
+          }
+          errors.push({
+            weekKey,
+            message: `Some picks were already saved on the server (${existingGameIds.length} game${existingGameIds.length === 1 ? '' : 's'}). Removed local pending copies; refresh to sync.`,
+          });
+          continue;
+        }
+        errors.push({ weekKey, message: (error && error.message) || String(error) });
       }
     }
 
@@ -1687,7 +1777,11 @@ async function flushQueuedPicks(options = {}) {
     if (errors.length) {
       const first = errors[0];
       const suffix = errors.length > 1 ? ` (+${errors.length - 1} more)` : '';
-      throw new Error(`Queued picks upload failed for ${first.weekKey}: ${first.message}${suffix}`);
+      const err = new Error(`Pending picks upload failed for ${first.weekKey}: ${first.message}${suffix}`);
+      err.uploadErrors = errors;
+      err.uploaded = uploadedPicks;
+      err.uploadedGameIds = uploadedGameIds;
+      throw err;
     }
 
     return { uploaded: uploadedPicks, gameIds: uploadedGameIds, reason };
@@ -1722,10 +1816,12 @@ async function maybeFlushCompletedWeek(game) {
     .then((result) => {
       if (result && result.uploaded > 0) {
         setStatus(`Uploaded ${result.uploaded} pending picks for week ${game.week}.`);
+        clearQueuedFlushRetry();
       }
     })
     .catch((error) => {
-      setStatus(`Background upload failed for week ${game.week}: ${error.message}`, true);
+      setStatus(`Background upload failed for week ${game.week}: ${error.message}. Picks are saved locally and will retry.`, true);
+      scheduleQueuedFlushRetry('week-complete-retry');
     });
   return true;
 }
@@ -1856,6 +1952,7 @@ async function refreshData() {
 
 async function logOut(message = 'Logged out. Cached picks and standings stay in this browser.', options = {}) {
   clearIdleTimer();
+  clearQueuedFlushRetry();
   idleLogoutInFlight = false;
   const skipFlush = Boolean(options.skipFlush);
   let finalMessage = message;
@@ -1875,6 +1972,7 @@ async function logOut(message = 'Logged out. Cached picks and standings stay in 
   currentEmail = '';
   selectedGameId = '';
   selectedWeekKey = '';
+  weekPinnedByUser = false;
   await loadCache();
   navigate('/login');
   setStatus(finalMessage);
@@ -1946,15 +2044,18 @@ document.addEventListener('click', async (event) => {
           .then((result) => {
             if (result && result.uploaded > 0) {
               setStatus(`Uploaded ${result.uploaded} pending picks in background.`);
+              clearQueuedFlushRetry();
             } else if (currentCache?.user && queuedCountForUser(currentCache.user.id) === 0) {
-              // no-op
+              clearQueuedFlushRetry();
             }
           })
           .catch((error) => {
-            setStatus(`Background upload failed: ${error.message}`, true);
+            setStatus(`Background upload failed: ${error.message}. Picks are saved locally and will retry.`, true);
+            scheduleQueuedFlushRetry('week-change-retry');
           });
       }
     }
+    weekPinnedByUser = true;
     selectedWeekKey = nextWeekKey;
     selectedGameId = '';
     renderGameArea(currentCache);
