@@ -205,11 +205,17 @@ function emptyMessage(text) {
 
 async function errorText(response) {
   try {
-    const body = await response.json();
-    return body.error || response.statusText;
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const body = await response.json();
+      return body.error || response.statusText || `HTTP ${response.status}`;
+    }
+    const text = (await response.text()).slice(0, 160).trim();
+    if (text && !/^<!doctype|^<html/i.test(text)) return text;
   } catch (_) {
-    return response.statusText;
+    // ignore parse errors
   }
+  return response.statusText || `HTTP ${response.status}`;
 }
 
 function sleep(ms) {
@@ -221,24 +227,35 @@ function shouldRetryFetchError(error) {
   return (
     msg === 'Load failed' ||
     msg === 'Failed to fetch' ||
-    /NetworkError|network|waking up|Server unavailable|Unexpected response from API/i.test(msg)
+    /NetworkError|network|waking up|Server unavailable|Unexpected response from API|timed out|abort/i.test(msg)
   );
 }
 
 async function fetchJsonWithWake(url, options = {}, config = {}) {
   const retries = Number(config.retries ?? 8);
   const delayMs = Number(config.delayMs ?? 2500);
+  const timeoutMs = Number(config.timeoutMs ?? 15000);
+  const label = config.label || 'API request';
+  const onStatus = typeof config.onStatus === 'function' ? config.onStatus : null;
   let lastError = null;
 
   for (let attempt = 1; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(url, options);
+      const response = await fetch(url, { ...options, signal: controller.signal });
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
       // Bonto sleeping apps can return an HTML "Starting..." wake page (200) or
       // transient gateway HTML errors. Retry instead of failing JSON parsing.
       if (contentType.includes('text/html')) {
-        lastError = new Error('API is waking up. Please try again.');
+        const snippet = (await response.text().catch(() => '')).slice(0, 300).toLowerCase();
+        const waking = snippet.includes('starting') || snippet.includes('bonto') || snippet.includes('waking') || snippet.includes('spinner');
+        const msg = waking
+          ? `${label}: API is waking up (attempt ${attempt}/${retries})…`
+          : `${label}: unexpected server response (attempt ${attempt}/${retries})…`;
+        lastError = new Error(waking ? 'API is waking up. Please try again in a moment.' : 'Unexpected server response. Please try again.');
+        if (onStatus) onStatus(msg);
         if (attempt < retries) {
           await sleep(delayMs);
           continue;
@@ -247,7 +264,9 @@ async function fetchJsonWithWake(url, options = {}, config = {}) {
       }
 
       if ([502, 503, 504].includes(response.status)) {
+        const msg = `${label}: server unavailable (${response.status}, attempt ${attempt}/${retries})…`;
         lastError = new Error(`Server unavailable (${response.status})`);
+        if (onStatus) onStatus(msg);
         if (attempt < retries) {
           await sleep(delayMs);
           continue;
@@ -260,6 +279,7 @@ async function fetchJsonWithWake(url, options = {}, config = {}) {
         return await response.json();
       } catch (_) {
         lastError = new Error('Unexpected response from API. Please try again.');
+        if (onStatus) onStatus(`${label}: unexpected API response (attempt ${attempt}/${retries})…`);
         if (attempt < retries) {
           await sleep(delayMs);
           continue;
@@ -267,12 +287,20 @@ async function fetchJsonWithWake(url, options = {}, config = {}) {
         throw lastError;
       }
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error || 'Request failed'));
-      if (shouldRetryFetchError(lastError) && attempt < retries) {
+      const isAbort = error && (error.name === 'AbortError' || /aborted|timeout/i.test(String(error.message || '')));
+      lastError = isAbort
+        ? new Error(`${label} timed out. Please try again.`)
+        : (error instanceof Error ? error : new Error(String(error || 'Request failed')));
+      if (onStatus && (isAbort || shouldRetryFetchError(lastError))) {
+        onStatus(`${label}: ${isAbort ? 'request timed out' : lastError.message} (attempt ${attempt}/${retries})…`);
+      }
+      if ((isAbort || shouldRetryFetchError(lastError)) && attempt < retries) {
         await sleep(delayMs);
         continue;
       }
       throw lastError;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -1331,6 +1359,7 @@ async function applySnapshot(payload) {
 
 async function syncNow(options = {}) {
   const email = options.email || currentEmail;
+  const onStatus = typeof options.onStatus === 'function' ? options.onStatus : null;
   const meta = await window.NFL_IDB.getSyncMeta();
   const cache = await loadCache();
   const needsSnapshot =
@@ -1342,24 +1371,52 @@ async function syncNow(options = {}) {
     const path = email
       ? `/api/me/bootstrap?email=${encodeURIComponent(email)}`
       : '/api/bootstrap';
-    const payload = await fetchJsonWithWake(apiUrl(path), {}, { retries: 10, delayMs: 2500 });
+    const payload = await fetchJsonWithWake(apiUrl(path), {}, {
+      retries: 10,
+      delayMs: 2500,
+      timeoutMs: 20000,
+      label: 'Syncing picks',
+      onStatus,
+    });
     await applySnapshot(payload);
     return payload;
   }
 
   let since = Number(meta.revision) || 0;
   let payload = null;
-  for (let page = 0; page < 20; page += 1) {
-    const qs = new URLSearchParams({ since: String(since) });
-    if (email) qs.set('email', email);
-    payload = await fetchJsonWithWake(apiUrl(`/api/sync?${qs.toString()}`), {}, { retries: 10, delayMs: 2500 });
-    if (payload.forceSnapshot) {
-      await applySnapshot(payload);
-    } else {
-      await window.NFL_IDB.applyChanges(payload);
+  try {
+    for (let page = 0; page < 20; page += 1) {
+      const qs = new URLSearchParams({ since: String(since) });
+      if (email) qs.set('email', email);
+      payload = await fetchJsonWithWake(apiUrl(`/api/sync?${qs.toString()}`), {}, {
+        retries: 8,
+        delayMs: 2500,
+        timeoutMs: 20000,
+        label: 'Syncing picks',
+        onStatus,
+      });
+      if (payload.forceSnapshot) {
+        await applySnapshot(payload);
+      } else {
+        await window.NFL_IDB.applyChanges(payload);
+      }
+      since = Number(payload.revision) || since;
+      if (payload.forceSnapshot || !payload.hasMore) break;
     }
-    since = Number(payload.revision) || since;
-    if (payload.forceSnapshot || !payload.hasMore) break;
+  } catch (error) {
+    if (email) {
+      if (onStatus) onStatus('Sync failed, retrying with a full snapshot…');
+      const snapshot = await fetchJsonWithWake(apiUrl(`/api/me/bootstrap?email=${encodeURIComponent(email)}`), {}, {
+        retries: 10,
+        delayMs: 2500,
+        timeoutMs: 20000,
+        label: 'Loading full picks snapshot',
+        onStatus,
+      });
+      await applySnapshot(snapshot);
+      return snapshot;
+    }
+    throw error;
   }
   await clearStaleUser();
   return payload;
@@ -1425,65 +1482,83 @@ async function signIn(email, promptSignupOnMissing = false) {
   }
   setStatus('Signing in…');
   try {
-    const response = await fetch(apiUrl('/api/login'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    if (!response.ok) {
-      const message = await errorText(response);
-      if (promptSignupOnMissing && response.status === 404) {
-        setStatus('');
-        showSignup(email, 'Please enter a Display name');
-        return;
-      }
-      throw new Error(message);
-    }
-    const user = await response.json();
+    const user = await fetchJsonWithWake(
+      apiUrl('/api/login'),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      },
+      { retries: 6, delayMs: 2000, timeoutMs: 15000, label: 'Login', onStatus: (msg) => setStatus(msg) }
+    );
+    if (!user || !user.email) throw new Error('Login failed: unexpected response from API.');
 
-    // Auto-refresh at login (kept), but don't block navigation on it.
-    setStatus('Syncing your picks…');
-    const refreshPromise = refreshFromServer('current')
-      .then(async (refreshPayload) => {
-        try {
-          await syncNow({ email: user.email });
-          await loadCache();
-          if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
-            scheduleBackgroundSync();
-          }
-          if (currentEmail === user.email) {
-            await renderRoute();
-            const queued = Number(refreshPayload?.enrichmentQueued || 0);
-            setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
-          }
-        } catch (e) {
-          console.warn('Post-login refresh sync failed', e);
-        }
-        return refreshPayload;
-      })
-      .catch((refreshError) => {
-        console.warn('Could not refresh from ESPN during login', refreshError);
-        if (currentEmail === user.email) {
-          setStatus(`Signed in as ${user.displayName}. Could not refresh scores right now.`, true);
-        }
-        return null;
-      });
-
-    await syncNow({ email: user.email });
+    // Save session and navigate immediately; do not block UI on sync/refresh.
     await window.NFL_IDB.setCurrentUser(user);
     currentEmail = user.email;
     lastActivityAt = Date.now();
-    try {
-      await ensureTeamLogosCached();
-      await loadCache();
-    } catch (logoError) {
-      console.warn('Could not cache team logos', logoError);
-    }
+    await loadCache();
     navigate('/picks');
-    setStatus(`Signed in as ${user.displayName}. Refreshing scores in background…`);
-    void refreshPromise;
+    setStatus(`Signed in as ${user.displayName}. Syncing your picks…`);
+
+    void (async () => {
+      try {
+        await syncNow({
+          email: user.email,
+          onStatus: (msg) => {
+            if (currentEmail === user.email) setStatus(msg);
+          },
+        });
+        await loadCache();
+        await renderRoute();
+        if (currentEmail === user.email) setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
+
+        try {
+          const refreshPayload = await refreshFromServer('current');
+          try {
+            await syncNow({ email: user.email });
+            await loadCache();
+            if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
+              scheduleBackgroundSync();
+            }
+            if (currentEmail === user.email) {
+              await renderRoute();
+              const queued = Number(refreshPayload?.enrichmentQueued || 0);
+              setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
+            }
+          } catch (e) {
+            console.warn('Post-login refresh sync failed', e);
+            if (currentEmail === user.email) setStatus(`Signed in as ${user.displayName}. Picks synced, but score refresh sync failed.`, true);
+          }
+        } catch (refreshError) {
+          console.warn('Could not refresh from ESPN during login', refreshError);
+          if (currentEmail === user.email) {
+            setStatus(`Signed in as ${user.displayName}. Picks synced. Could not refresh scores right now.`, true);
+          }
+        }
+
+        try {
+          await ensureTeamLogosCached();
+          await loadCache();
+          if (currentEmail === user.email && routePathFromLocation() === '/picks') await renderRoute();
+        } catch (logoError) {
+          console.warn('Could not cache team logos after login', logoError);
+        }
+      } catch (syncError) {
+        console.warn('Post-login sync failed', syncError);
+        if (currentEmail === user.email) {
+          setStatus(`Signed in as ${user.displayName}, but syncing picks failed: ${syncError.message}. Pull to refresh or try Refresh.`, true);
+        }
+      }
+    })();
   } catch (error) {
-    setStatus(error.message, true);
+    const message = String((error && error.message) || error || 'Login failed');
+    if (promptSignupOnMissing && /No active user with that email/i.test(message)) {
+      setStatus('');
+      showSignup(email, 'Please enter a Display name');
+      return;
+    }
+    setStatus(message, true);
   }
 }
 
