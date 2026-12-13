@@ -115,6 +115,168 @@ function node(tag, className = '', text = '') {
   return element;
 }
 
+const TASK_PANEL_OPEN_KEY = 'nfl_task_panel_open';
+const TASK_MARKERS = { pending: '○', active: '◐', done: '✓', error: '!', skipped: '–' };
+let taskRunSequence = 0;
+let activeTaskRun = null;
+
+function taskPanelOpenPreference() {
+  try {
+    const saved = localStorage.getItem(TASK_PANEL_OPEN_KEY);
+    return saved === null ? true : saved === '1';
+  } catch (_) {
+    return true;
+  }
+}
+
+function installTaskPanel() {
+  const panel = $('taskPanel');
+  if (!panel) return;
+  panel.open = taskPanelOpenPreference();
+  panel.addEventListener('toggle', () => {
+    try {
+      localStorage.setItem(TASK_PANEL_OPEN_KEY, panel.open ? '1' : '0');
+    } catch (_) {
+      // storage can be unavailable in private modes
+    }
+  });
+}
+
+function renderTaskRun() {
+  const titleNode = $('taskTitle');
+  const summaryNode = $('taskSummary');
+  const bodyNode = $('taskBody');
+  const panel = $('taskPanel');
+  if (!titleNode || !summaryNode || !bodyNode) return;
+
+  const run = activeTaskRun;
+  if (!run) {
+    titleNode.textContent = 'Activity';
+    summaryNode.textContent = 'Nothing in progress';
+    bodyNode.replaceChildren(emptyMessage('App activity will appear here.'));
+    return;
+  }
+
+  const tasks = run.groups.flatMap((group) => group.tasks);
+  const done = tasks.filter((task) => task.state === 'done').length;
+  const failed = tasks.find((task) => task.state === 'error');
+  const active = [...tasks].reverse().find((task) => task.state === 'active');
+
+  titleNode.textContent = run.title;
+  if (active) summaryNode.textContent = `${done}/${tasks.length} · ${active.label}`;
+  else if (run.finished) summaryNode.textContent = run.summary || `${done}/${tasks.length} steps`;
+  else if (failed) summaryNode.textContent = `Failed: ${failed.label}`;
+  else summaryNode.textContent = `${done}/${tasks.length} steps`;
+
+  bodyNode.replaceChildren();
+  for (const group of run.groups) {
+    const section = node('section', 'task-group');
+    section.append(node('h3', 'task-group-title', group.label));
+    const list = node('ul', 'task-list');
+    for (const task of group.tasks) {
+      const item = node('li', `task-item task-${task.state}`);
+      const marker = node('span', 'task-marker', TASK_MARKERS[task.state] || '•');
+      marker.setAttribute('aria-hidden', 'true');
+      const copy = node('span', 'task-copy');
+      copy.append(node('span', 'task-label', task.label));
+      if (task.detail) copy.append(node('span', 'task-detail', task.detail));
+      item.append(marker, copy);
+      list.append(item);
+    }
+    section.append(list);
+    bodyNode.append(section);
+  }
+  if (!run.groups.length) bodyNode.append(emptyMessage('Preparing…'));
+  if (failed && panel && !panel.open) panel.open = true;
+}
+
+function beginTaskRun(title) {
+  const run = {
+    id: ++taskRunSequence,
+    title: title || 'Activity',
+    groups: [],
+    finished: false,
+    summary: '',
+  };
+  activeTaskRun = run;
+
+  const api = {
+    id: run.id,
+    isCurrent: () => activeTaskRun === run,
+    group(groupId, label) {
+      if (!api.isCurrent()) return api;
+      let group = run.groups.find((entry) => entry.id === groupId);
+      if (!group) {
+        group = { id: groupId, label: label || groupId, tasks: [] };
+        run.groups.push(group);
+      } else if (label) {
+        group.label = label;
+      }
+      renderTaskRun();
+      return api;
+    },
+    task(groupId, taskId, label, state = 'active', detail = '') {
+      if (!api.isCurrent()) return api;
+      let group = run.groups.find((entry) => entry.id === groupId);
+      if (!group) {
+        group = { id: groupId, label: groupId, tasks: [] };
+        run.groups.push(group);
+      }
+      let task = group.tasks.find((entry) => entry.id === taskId);
+      if (!task) {
+        task = { id: taskId, label, state, detail };
+        group.tasks.push(task);
+      } else {
+        if (label) task.label = label;
+        task.state = state;
+        task.detail = detail;
+      }
+      renderTaskRun();
+      return api;
+    },
+    detail(groupId, taskId, detail) {
+      if (!api.isCurrent()) return api;
+      const group = run.groups.find((entry) => entry.id === groupId);
+      const task = group && group.tasks.find((entry) => entry.id === taskId);
+      if (task) {
+        task.detail = detail;
+        renderTaskRun();
+      }
+      return api;
+    },
+    failActive(detail) {
+      if (!api.isCurrent()) return api;
+      for (const group of run.groups) {
+        for (const task of group.tasks) {
+          if (task.state === 'active') {
+            task.state = 'error';
+            if (detail) task.detail = detail;
+          }
+        }
+      }
+      renderTaskRun();
+      return api;
+    },
+    finish(summary) {
+      if (!api.isCurrent()) return api;
+      run.finished = true;
+      run.summary = summary || 'Done.';
+      renderTaskRun();
+      return api;
+    },
+    fail(summary) {
+      if (!api.isCurrent()) return api;
+      run.finished = true;
+      run.summary = summary || 'Something went wrong.';
+      renderTaskRun();
+      return api;
+    },
+  };
+
+  renderTaskRun();
+  return api;
+}
+
 function money(value) {
   return Number(value || 0).toFixed(2);
 }
@@ -1583,6 +1745,9 @@ async function signUp() {
     return;
   }
   setStatus('Creating account…');
+  const run = beginTaskRun('Creating account');
+  run.group('account', 'Account');
+  run.task('account', 'create', 'Create your account', 'active', displayName);
   try {
     const user = await fetchJsonWithWake(
       apiUrl('/api/users'),
@@ -1591,18 +1756,31 @@ async function signUp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phoneNumber, displayName }),
       },
-      { retries: 4, delayMs: 2000, timeoutMs: 15000, label: 'Signup', onStatus: (msg) => setStatus(msg) }
+      {
+        retries: 4,
+        delayMs: 2000,
+        timeoutMs: 15000,
+        label: 'Signup',
+        onStatus: (msg) => {
+          setStatus(msg);
+          run.detail('account', 'create', msg);
+        },
+      }
     );
     if (!user || !user.id) throw new Error('Signup failed: unexpected response from API.');
+    run.task('account', 'create', 'Create your account', 'done', user.displayName);
     hideSignup();
     lastLoginIdentifier = user.phoneNumber || phoneNumber;
-    await beginSession(user, { verifyAccount: true });
+    await beginSession(user, { verifyAccount: true, run });
   } catch (error) {
-    setStatus((error && error.message) || 'Signup failed', true);
+    const message = (error && error.message) || 'Signup failed';
+    run.failActive(message);
+    run.fail(message);
+    setStatus(message, true);
   }
 }
 
-async function verifyAccountUniqueness(user) {
+async function verifyAccountUniqueness(user, run = null) {
   return fetchJsonWithWake(
     apiUrl('/api/users/scrub'),
     {
@@ -1617,6 +1795,7 @@ async function verifyAccountUniqueness(user) {
       label: 'Verifying account',
       onStatus: (msg) => {
         if (currentUserId === Number(user.id)) setStatus(msg);
+        if (run) run.detail('account', 'verify', msg);
       },
     }
   );
@@ -1635,6 +1814,9 @@ async function revertSignup(user, message) {
 }
 
 async function beginSession(user, options = {}) {
+  const run = options.run || beginTaskRun(`Signing in as ${user.displayName}`);
+  run.group('account', 'Account');
+  run.task('account', 'session', 'Start your session', 'active');
   await window.NFL_IDB.setCurrentUser(user);
   currentUserId = Number(user.id);
   lastLoginIdentifier = user.phoneNumber || user.displayName || lastLoginIdentifier;
@@ -1642,6 +1824,7 @@ async function beginSession(user, options = {}) {
   weekPinnedByUser = false;
   await loadCache();
   navigate('/picks');
+  run.task('account', 'session', 'Start your session', 'done');
   setStatus(
     options.verifyAccount
       ? `Signed in as ${user.displayName}. Verifying account…`
@@ -1654,87 +1837,127 @@ async function beginSession(user, options = {}) {
     // Scrub runs first after signup so a duplicate phone/display can
     // revert the account before any picks are downloaded or refreshed.
     if (options.verifyAccount) {
+      run.task('account', 'verify', 'Verify phone and name are unique', 'active');
       try {
-        await verifyAccountUniqueness(user);
+        await verifyAccountUniqueness(user, run);
+        run.task('account', 'verify', 'Verify phone and name are unique', 'done');
       } catch (error) {
+        const message = (error && error.message) || 'Could not verify uniqueness';
+        run.task('account', 'verify', 'Verify phone and name are unique', 'error', message);
         if (Number(error && error.status) === 409) {
-          await revertSignup(user, (error && error.message) || 'That phone number or display name is already in use.');
+          run.fail('Signup reverted: phone number or display name already in use.');
+          await revertSignup(user, message);
           return;
         }
         console.warn('Account verification failed', error);
         if (isCurrent()) {
-          setStatus(`Signed in as ${user.displayName}. Could not verify uniqueness yet (${error.message}).`);
+          setStatus(`Signed in as ${user.displayName}. Could not verify uniqueness yet (${message}).`);
         }
       }
     }
 
     if (!isCurrent()) return;
-    await runPostLoginWork(user);
+    await runPostLoginWork(user, run);
   })();
 }
 
-async function runPostLoginWork(user) {
+async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.displayName}`)) {
   const isCurrent = () => currentUserId === Number(user.id);
+  let hadError = false;
+  run.group('picks', 'Your picks');
+  run.group('pending', 'Pending picks');
+  run.group('scores', 'Scores & odds');
+  run.group('logos', 'Team logos');
+
   try {
+    run.task('picks', 'sync', 'Sync your picks', 'active');
     await syncNow({
       userId: user.id,
       onStatus: (msg) => {
         if (isCurrent()) setStatus(msg);
+        run.detail('picks', 'sync', msg);
       },
     });
+    run.task('picks', 'sync', 'Sync your picks', 'done');
     await loadCache();
     await renderRoute();
+
     if (isCurrent()) {
       const pendingCount = queuedCountForUser(user.id);
       if (pendingCount > 0) {
+        const pendingLabel = `Upload ${pendingCount} pending pick${pendingCount === 1 ? '' : 's'}`;
+        run.task('pending', 'upload', pendingLabel, 'active');
         setStatus(`Signed in as ${user.displayName}. ${pendingCount} pending pick${pendingCount === 1 ? '' : 's'} uploading in background…`);
         void flushQueuedPicks({ reason: 'boot-resume' })
           .then((result) => {
+            run.task('pending', 'upload', pendingLabel, 'done', result && result.uploaded ? `${result.uploaded} uploaded` : 'Nothing uploaded');
             if (!isCurrent()) return;
             if (result && result.uploaded > 0) setStatus(`Signed in as ${user.displayName}. Uploaded ${result.uploaded} pending picks.`);
           })
           .catch((error) => {
+            run.task('pending', 'upload', pendingLabel, 'error', error.message);
             if (!isCurrent()) return;
             setStatus(`Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`, true);
             scheduleQueuedFlushRetry('boot-resume-retry');
           });
       } else {
+        run.task('pending', 'upload', 'No pending picks', 'skipped');
         setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
       }
     }
 
+    run.task('scores', 'refresh', 'Refresh scores and odds', 'active');
     try {
       const refreshPayload = await refreshFromServer('current');
+      run.task('scores', 'refresh', 'Refresh scores and odds', 'done');
       try {
+        run.task('scores', 'sync', 'Sync refreshed picks', 'active');
         await syncNow({ userId: user.id });
+        run.task('scores', 'sync', 'Sync refreshed picks', 'done');
         await loadCache();
-        if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
+        const queued = Number(refreshPayload?.enrichmentQueued || 0);
+        if (queued > 0) {
+          run.task('scores', 'odds', 'Queue missing odds', 'done', `${queued} game${queued === 1 ? '' : 's'} in background`);
           scheduleBackgroundSync();
         }
         if (isCurrent()) {
           await renderRoute();
-          const queued = Number(refreshPayload?.enrichmentQueued || 0);
           setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
         }
       } catch (e) {
+        run.task('scores', 'sync', 'Sync refreshed picks', 'error', e.message);
+        hadError = true;
         console.warn('Post-login refresh sync failed', e);
         if (isCurrent()) setStatus(`Signed in as ${user.displayName}. Picks synced, but score refresh sync failed.`, true);
       }
     } catch (refreshError) {
+      run.task('scores', 'refresh', 'Refresh scores and odds', 'error', refreshError.message);
+      hadError = true;
       console.warn('Could not refresh from ESPN during login', refreshError);
       if (isCurrent()) {
         setStatus(`Signed in as ${user.displayName}. Picks synced. Could not refresh scores right now.`, true);
       }
     }
 
+    run.task('logos', 'cache', 'Cache team logos', 'active');
     try {
       await ensureTeamLogosCached();
       await loadCache();
+      run.task('logos', 'cache', 'Cache team logos', 'done');
       if (isCurrent() && routePathFromLocation() === '/picks') await renderRoute();
     } catch (logoError) {
+      run.task('logos', 'cache', 'Cache team logos', 'error', logoError.message);
       console.warn('Could not cache team logos after login', logoError);
     }
+
+    run.finish(
+      hadError
+        ? `Signed in as ${user.displayName}. Some steps failed.`
+        : `Signed in as ${user.displayName}. Ready.`
+    );
   } catch (syncError) {
+    run.task('picks', 'sync', 'Sync your picks', 'error', syncError.message);
+    run.finish(`Signed in as ${user.displayName}, but syncing picks failed.`);
     console.warn('Post-login sync failed', syncError);
     if (isCurrent()) {
       setStatus(`Signed in as ${user.displayName}, but syncing picks failed: ${syncError.message}. Pull to refresh or try Refresh.`, true);
@@ -1750,6 +1973,9 @@ async function signIn(identifier, promptSignupOnMissing = false) {
   }
   lastLoginIdentifier = value;
   setStatus('Signing in…');
+  const run = beginTaskRun('Signing in');
+  run.group('account', 'Account');
+  run.task('account', 'find', 'Find your account', 'active', value);
   try {
     const user = await fetchJsonWithWake(
       apiUrl('/api/login'),
@@ -1758,17 +1984,31 @@ async function signIn(identifier, promptSignupOnMissing = false) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: value }),
       },
-      { retries: 6, delayMs: 2000, timeoutMs: 15000, label: 'Login', onStatus: (msg) => setStatus(msg) }
+      {
+        retries: 6,
+        delayMs: 2000,
+        timeoutMs: 15000,
+        label: 'Login',
+        onStatus: (msg) => {
+          setStatus(msg);
+          run.detail('account', 'find', msg);
+        },
+      }
     );
     if (!user || !user.id) throw new Error('Login failed: unexpected response from API.');
-    await beginSession(user, { verifyAccount: false });
+    run.task('account', 'find', 'Find your account', 'done', user.displayName);
+    await beginSession(user, { verifyAccount: false, run });
   } catch (error) {
     const message = String((error && error.message) || error || 'Login failed');
     if (promptSignupOnMissing && /No user with that phone number or display name/i.test(message)) {
+      run.task('account', 'find', 'Find your account', 'skipped', 'No match; signup opened');
+      run.finish('No matching account; signup opened.');
       setStatus('');
       showSignup(value, 'No matching user. Create an account with a phone number and display name.');
       return;
     }
+    run.failActive(message);
+    run.fail(message);
     setStatus(message, true);
   }
 }
@@ -1953,7 +2193,7 @@ async function flushQueuedPicks(options = {}) {
   }
 }
 
-async function maybeFlushCompletedWeek(game) {
+async function maybeFlushCompletedWeek(game, run = null) {
   if (!game || !currentCache || !currentCache.user) return false;
   const userId = currentCache.user.id;
   const targetWeekKey = weekKeyFromGame(game);
@@ -1970,15 +2210,21 @@ async function maybeFlushCompletedWeek(game) {
   });
   if (!allCovered) return false;
 
+  if (run) {
+    run.group('upload', 'Upload');
+    run.task('upload', 'week', `Upload week ${game.week} picks`, 'active');
+  }
   setStatus(`All pickable games for week ${game.week} are selected. Uploading pending picks in background…`);
   void flushQueuedPicks({ reason: 'week-complete', weekKey: targetWeekKey })
     .then((result) => {
+      if (run) run.task('upload', 'week', `Upload week ${game.week} picks`, 'done', result && result.uploaded ? `${result.uploaded} uploaded` : 'Nothing uploaded');
       if (result && result.uploaded > 0) {
         setStatus(`Uploaded ${result.uploaded} pending picks for week ${game.week}.`);
         clearQueuedFlushRetry();
       }
     })
     .catch((error) => {
+      if (run) run.task('upload', 'week', `Upload week ${game.week} picks`, 'error', error.message);
       setStatus(`Background upload failed for week ${game.week}: ${error.message}. Picks are saved locally and will retry.`, true);
       scheduleQueuedFlushRetry('week-complete-retry');
     });
@@ -1991,6 +2237,9 @@ async function savePicks() {
     setStatus('Choose a game first', true);
     return;
   }
+  const run = beginTaskRun('Saving picks');
+  run.group('picks', 'Your picks');
+  run.task('picks', 'save', 'Save picks locally', 'active');
   try {
     if (!currentCache || !currentCache.user) throw new Error('Sign in to save picks.');
     const user = currentCache.user;
@@ -2020,14 +2269,18 @@ async function savePicks() {
 
     await window.NFL_IDB.putQueuedPick(record);
     queuedPicksByGame.set(key, record);
+    run.task('picks', 'save', 'Save picks locally', 'done', game.shortName || game.name);
     await loadCache();
     await renderRoute();
 
     const queuedCount = queuedCountForUser(user.id);
+    run.task('picks', 'queue', `${queuedCount} pending game${queuedCount === 1 ? '' : 's'} queued`, 'done');
     setStatus(`Saved picks locally for ${game.shortName || game.name}. ${queuedCount} pending game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.`);
 
-    void maybeFlushCompletedWeek(game);
+    void maybeFlushCompletedWeek(game, run);
   } catch (error) {
+    run.failActive(error.message);
+    run.fail(error.message);
     setStatus(error.message, true);
   }
 }
@@ -2085,26 +2338,46 @@ function scheduleBackgroundSync() {
 }
 
 async function refreshData() {
+  const run = beginTaskRun('Refreshing data');
+  run.group('pending', 'Pending picks');
+  run.group('scores', 'Scores & odds');
+  run.group('standings', 'Standings');
   setStatus('Uploading any queued picks before refresh…');
   try {
+    run.task('pending', 'upload', 'Upload queued picks', 'active');
     const flushResult = await flushQueuedPicks({ reason: 'refresh' });
+    run.task('pending', 'upload', 'Upload queued picks', 'done', flushResult && flushResult.uploaded ? `${flushResult.uploaded} uploaded` : 'Nothing queued');
+
     setStatus('Refreshing scores, odds, and standings…');
+    run.task('scores', 'refresh', 'Refresh scores and odds', 'active');
     const body = await refreshFromServer('current');
+    run.task('scores', 'refresh', 'Refresh scores and odds', 'done');
+
+    run.task('standings', 'sync', 'Sync picks and standings', 'active');
     await syncNow();
+    run.task('standings', 'sync', 'Sync picks and standings', 'done');
     await renderRoute();
+
     const pickCount = currentCache ? currentCache.picks.length : 0;
     const boardCount = currentCache ? currentCache.board.length : 0;
     const queued = Number(body.enrichmentQueued || 0);
     const uploadedPrefix = flushResult && flushResult.uploaded ? `Uploaded ${flushResult.uploaded} queued picks. ` : '';
     if (body && body.skipped) {
+      run.finish(`${uploadedPrefix}Refresh skipped: ${body.warning || 'No new data from ESPN.'}`);
       setStatus(`${uploadedPrefix}Refresh skipped: ${body.warning || 'No new data from ESPN.'} Synced ${pickCount} picks and ${boardCount} standings rows.`, true);
       return;
     }
+    if (queued) {
+      run.task('scores', 'odds', 'Queue missing odds', 'done', `${queued} game${queued === 1 ? '' : 's'} in background`);
+      scheduleBackgroundSync();
+    }
+    run.finish(`Updated ${body.updatedGames || 0} games and ${body.updatedQuotes || 0} odds rows.`);
     setStatus(
       `${uploadedPrefix}Updated ${body.updatedGames || 0} games / ${body.updatedQuotes || 0} odds rows, settled ${body.settled || 0} picks. Synced ${pickCount} picks and ${boardCount} standings rows.${queued ? ` Filling missing odds in background (${queued} games)…` : ''}`
     );
-    if (queued) scheduleBackgroundSync();
   } catch (error) {
+    run.failActive(error.message);
+    run.fail(error.message);
     setStatus(error.message, true);
   }
 }
@@ -2114,27 +2387,43 @@ async function logOut(message = 'Logged out. Cached picks and standings stay in 
   clearQueuedFlushRetry();
   idleLogoutInFlight = false;
   const skipFlush = Boolean(options.skipFlush);
+  const run = beginTaskRun('Signing out');
+  run.group('session', 'Session');
   let finalMessage = message;
 
   if (!skipFlush && currentCache && currentCache.user && queuedCountForUser(currentCache.user.id) > 0) {
+    run.task('session', 'upload', 'Upload queued picks', 'active');
     try {
       const result = await flushQueuedPicks({ reason: 'logout' });
+      run.task('session', 'upload', 'Upload queued picks', 'done', result && result.uploaded ? `${result.uploaded} uploaded` : 'Nothing uploaded');
       if (result && result.uploaded > 0) {
         finalMessage = `${message} Uploaded ${result.uploaded} queued picks before logout.`;
       }
     } catch (error) {
+      run.task('session', 'upload', 'Upload queued picks', 'error', error.message);
       finalMessage = `${message} Queued picks were not uploaded (${error.message}). They are still queued on this device.`;
     }
+  } else {
+    run.task('session', 'upload', 'No queued picks to upload', 'skipped');
   }
 
-  await window.NFL_IDB.clearUserScope();
-  currentUserId = null;
-  selectedGameId = '';
-  selectedWeekKey = '';
-  weekPinnedByUser = false;
-  await loadCache();
-  navigate('/login');
-  setStatus(finalMessage);
+  run.task('session', 'clear', 'Clear this device session', 'active');
+  try {
+    await window.NFL_IDB.clearUserScope();
+    currentUserId = null;
+    selectedGameId = '';
+    selectedWeekKey = '';
+    weekPinnedByUser = false;
+    await loadCache();
+    navigate('/login');
+    setStatus(finalMessage);
+    run.task('session', 'clear', 'Clear this device session', 'done');
+    run.finish(finalMessage);
+  } catch (error) {
+    run.task('session', 'clear', 'Clear this device session', 'error', error.message);
+    run.fail(`Could not clear the device session: ${error.message}`);
+    throw error;
+  }
 }
 
 function handleUserActivity() {
@@ -2206,9 +2495,14 @@ document.addEventListener('click', async (event) => {
     if (nextWeekKey && nextWeekKey !== selectedWeekKey) {
       const pendingCount = currentCache?.user ? queuedCountForUser(currentCache.user.id) : 0;
       if (pendingCount > 0) {
+        const run = beginTaskRun('Changing week');
+        run.group('upload', 'Pending picks');
+        run.task('upload', 'week', 'Upload pending picks', 'active');
         setStatus('Uploading pending picks in background…');
         void flushQueuedPicks({ reason: 'week-change' })
           .then((result) => {
+            run.task('upload', 'week', 'Upload pending picks', 'done', result && result.uploaded ? `${result.uploaded} uploaded` : 'Nothing uploaded');
+            run.finish('Week changed.');
             if (result && result.uploaded > 0) {
               setStatus(`Uploaded ${result.uploaded} pending picks in background.`);
               clearQueuedFlushRetry();
@@ -2217,6 +2511,8 @@ document.addEventListener('click', async (event) => {
             }
           })
           .catch((error) => {
+            run.task('upload', 'week', 'Upload pending picks', 'error', error.message);
+            run.finish('Week changed; pending picks will retry.');
             setStatus(`Background upload failed: ${error.message}. Picks are saved locally and will retry.`, true);
             scheduleQueuedFlushRetry('week-change-retry');
           });
@@ -2263,31 +2559,55 @@ installIdleActivityListeners();
 
 function warmApi() {
   // Cheap wake-up ping for sleeping Bonto app; no UI blocking.
-  fetch(apiUrl('/api/health'), { method: 'GET', cache: 'no-store' }).catch(() => {});
+  return fetch(apiUrl('/api/health'), { method: 'GET', cache: 'no-store' }).catch(() => {});
 }
 
 (async () => {
-  warmApi();
+  installTaskPanel();
+  const run = beginTaskRun('Starting app');
+  run.group('boot', 'Startup');
+  run.task('boot', 'wake', 'Wake the API', 'active');
+  warmApi().finally(() => run.task('boot', 'wake', 'Wake the API', 'done'));
+
+  let bootPhase = 'cache';
   try {
+    run.task('boot', 'cache', 'Load cached data', 'active');
     const cache = await loadCache();
+    run.task('boot', 'cache', 'Load cached data', 'done', `${cache.games.length} games cached`);
+
+    bootPhase = 'page';
+    run.task('boot', 'page', 'Show cached page', 'active');
     if (routePathFromLocation() === '/') navigate('/login', true);
     else await renderRoute();
+    run.task('boot', 'page', 'Show cached page', 'done');
 
     // Sync in background so cached UI renders immediately.
     (async () => {
       try {
+        run.task('boot', 'sync', 'Sync with the server', 'active');
         await syncNow({ userId: (currentCache && currentCache.user && currentCache.user.id) || currentUserId });
+        run.task('boot', 'sync', 'Sync with the server', 'done');
+
         const next = await loadCache();
         if (next.user && !(await window.NFL_IDB.hasTeamLogos())) {
+          run.task('boot', 'logos', 'Cache team logos', 'active');
           try {
             await ensureTeamLogosCached();
             await loadCache();
+            run.task('boot', 'logos', 'Cache team logos', 'done');
           } catch (logoError) {
+            run.task('boot', 'logos', 'Cache team logos', 'error', logoError.message);
             console.warn('Could not cache team logos', logoError);
           }
         }
+
+        run.task('boot', 'show', 'Show the latest data', 'active');
         await renderRoute();
+        run.task('boot', 'show', 'Show the latest data', 'done');
+        run.finish('App ready.');
       } catch (error) {
+        run.task('boot', 'sync', 'Sync with the server', 'error', error.message);
+        run.finish('Cached data is available; sync failed.');
         console.warn('Background boot sync failed', error);
       }
     })();
@@ -2296,6 +2616,8 @@ function warmApi() {
     const friendly = /Load failed|Failed to fetch|NetworkError|network|waking up|Server unavailable|Unexpected response from API/i.test(msg)
       ? `Could not reach the API right now (${msg}). If the API was sleeping, wait a moment and reload.`
       : `Could not sync the local cache: ${msg}`;
+    run.task('boot', bootPhase, bootPhase === 'cache' ? 'Load cached data' : 'Show cached page', 'error', msg);
+    run.fail('Could not finish startup.');
     setStatus(friendly, true);
     try {
       await renderRoute();

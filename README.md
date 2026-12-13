@@ -58,6 +58,14 @@ latest scores/odds into Postgres, settles completed games, and syncs the latest
 data to the browser cache.
 Logging out clears only `currentUser`; cached picks and standings remain.
 
+## Activity panel
+
+Below the header on every page, a collapsible Activity panel shows what the app
+is currently doing. Steps are grouped by goal (account, picks, scores, pending
+uploads, logos) and only the running step is bold; completed steps get a check
+mark. Starting a new operation resets the panel, and the expanded/collapsed
+choice is remembered in `localStorage`.
+
 ## Team logos
 
 Source logo PNGs (128×128 web size) live in `web/logos/`. `db/import_team_logos.js`

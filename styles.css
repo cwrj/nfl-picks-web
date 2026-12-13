@@ -139,6 +139,78 @@ button.nav-link { border: 0; background: transparent; font-family: inherit; curs
 
 .status.error { color: var(--negative); }
 
+/* Activity panel */
+.task-panel {
+  margin: 0.6rem 1.75rem 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 0.8rem;
+}
+.task-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.task-summary::-webkit-details-marker { display: none; }
+.task-summary-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.75rem;
+  min-width: 0;
+}
+.task-title { font-weight: 700; letter-spacing: 0.01em; }
+.task-summary-text {
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-chevron {
+  margin-left: auto;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+.task-panel[open] .task-chevron { transform: rotate(180deg); }
+.task-body {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.15rem 0.8rem 0.65rem;
+}
+.task-group-title {
+  margin: 0 0 0.2rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.task-list { display: grid; gap: 0.2rem; margin: 0; padding: 0; list-style: none; }
+.task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  color: var(--muted);
+}
+.task-marker { width: 1rem; flex: none; text-align: center; }
+.task-copy { display: flex; flex-wrap: wrap; gap: 0.1rem 0.5rem; min-width: 0; }
+.task-label { overflow-wrap: anywhere; }
+.task-detail { color: var(--muted); font-size: 0.74rem; }
+.task-item.task-active { color: var(--ink); }
+.task-item.task-active .task-label { font-weight: 700; }
+.task-item.task-done { color: var(--ink); }
+.task-item.task-done .task-marker { color: var(--positive); }
+.task-item.task-error { color: var(--negative); }
+.task-item.task-error .task-marker,
+.task-item.task-error .task-label { font-weight: 700; }
+.task-item.task-skipped { opacity: 0.7; }
+
 .page { padding: 0.85rem 1.75rem 3rem; max-width: 1400px; margin: 0 auto; }
 
 .page-heading { margin-bottom: 1rem; }
@@ -544,6 +616,7 @@ body.modal-open { overflow: hidden; }
   .topbar { padding: 0.75rem 1rem; }
   .page { padding: 0.75rem 1rem 2.5rem; }
   .status { padding-left: 1rem; padding-right: 1rem; }
+  .task-panel { margin: 0.6rem 1rem 0; }
   .week-game-list { max-height: 16rem; }
 }
 
@@ -588,6 +661,7 @@ body.modal-open { overflow: hidden; }
   .topbar { padding: 0.7rem 0.8rem; }
   .page { padding: 0.7rem 0.8rem 2rem; }
   .status { padding-left: 0.8rem; padding-right: 0.8rem; }
+  .task-panel { margin: 0.55rem 0.8rem 0; }
   .kpi-grid { grid-template-columns: 1fr; }
   .week-chip { padding-inline: 0.75rem; }
   .brand-copy small { display: none; }
