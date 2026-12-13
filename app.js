@@ -84,7 +84,8 @@ const LOGO_TEAMS = [
   { fullName: 'Washington Commanders', abbreviation: 'WAS' },
 ];
 
-let currentEmail = '';
+let currentUserId = null;
+let lastLoginIdentifier = '';
 let selectedGameId = '';
 let selectedWeekKey = '';
 let currentCache = null;
@@ -116,6 +117,17 @@ function node(tag, className = '', text = '') {
 
 function money(value) {
   return Number(value || 0).toFixed(2);
+}
+
+function formatPhone(value) {
+  const digits = String(value === null || value === undefined ? '' : value).replace(/\D/g, '');
+  const national = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (national.length !== 10) return digits;
+  return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
+}
+
+function looksLikePhone(value) {
+  return String(value === null || value === undefined ? '' : value).replace(/\D/g, '').length >= 7;
 }
 
 function calcProfit(americanOdds, wager) {
@@ -448,7 +460,7 @@ async function loadCache() {
     teamMap: new Map(teams.map((team) => [String(team.espnId), team])),
     logos,
   };
-  if (cache.user && !currentEmail) currentEmail = cache.user.email;
+  if (cache.user && !currentUserId) currentUserId = Number(cache.user.id);
   await loadQueuedPicksForUser(cache.user ? cache.user.id : null);
   currentCache = cache;
   return cache;
@@ -494,7 +506,7 @@ function renderHeader(cache, path) {
   actions.append(nav);
 
   if (cache.user) {
-    actions.append(node('span', 'user-chip', cache.user.email));
+    actions.append(node('span', 'user-chip', formatPhone(cache.user.phoneNumber) || cache.user.displayName || ''));
     actions.append(headerButton('refresh', 'Refresh', 'btn subtle'));
     actions.append(headerButton('logout', 'Log out', 'btn quiet'));
   }
@@ -507,13 +519,13 @@ function renderLogin(cache) {
 
   const form = node('div', 'login-form');
   const field = node('label', 'login-field');
-  field.append(node('span', '', 'Email'));
+  field.append(node('span', '', 'Phone number or display name'));
   const input = node('input');
-  input.id = 'emailInput';
-  input.type = 'email';
+  input.id = 'loginInput';
+  input.type = 'text';
   input.autocomplete = 'username';
-  input.placeholder = 'you@example.com';
-  input.value = currentEmail;
+  input.placeholder = '(555) 123-4567 or Ava Pickens';
+  input.value = lastLoginIdentifier;
   field.append(input);
   form.append(field);
   form.append(headerButton('login', 'Login', 'btn primary'));
@@ -530,15 +542,15 @@ function renderLogin(cache) {
 
   const signupForm = node('form', 'signup-form');
   signupForm.id = 'signupForm';
-  const emailField = node('label', 'login-field');
-  emailField.append(node('span', '', 'New email'));
-  const signupEmail = node('input');
-  signupEmail.id = 'signupEmail';
-  signupEmail.type = 'email';
-  signupEmail.autocomplete = 'email';
-  signupEmail.placeholder = 'you@example.com';
-  emailField.append(signupEmail);
-  signupForm.append(emailField);
+  const phoneField = node('label', 'login-field');
+  phoneField.append(node('span', '', 'Phone number'));
+  const signupPhone = node('input');
+  signupPhone.id = 'signupPhone';
+  signupPhone.type = 'tel';
+  signupPhone.autocomplete = 'tel';
+  signupPhone.placeholder = '(555) 123-4567';
+  phoneField.append(signupPhone);
+  signupForm.append(phoneField);
 
   const nameField = node('label', 'login-field');
   nameField.append(node('span', '', 'Display name'));
@@ -560,7 +572,7 @@ function renderLogin(cache) {
   signupActions.append(cancel);
   signupForm.append(signupActions);
 
-  const signupNote = node('p', 'signup-note', 'Adds a new user to the local users table.');
+  const signupNote = node('p', 'signup-note', 'Phone number and display name must both be unique.');
   signupNote.id = 'signupNote';
   panel.append(signupNote);
   panel.append(signupForm);
@@ -1252,7 +1264,7 @@ function isProtectedPath(path = routePathFromLocation()) {
 }
 
 function hasActiveSession() {
-  return Boolean(currentEmail || (currentCache && currentCache.user));
+  return Boolean(currentUserId || (currentCache && currentCache.user));
 }
 
 function clearIdleTimer() {
@@ -1353,8 +1365,8 @@ async function ensureTeamLogosCached(force = false) {
   return logos.length;
 }
 
-async function bootstrap(email = currentEmail) {
-  const payload = await fetchJsonWithWake(apiUrl(`/api/me/bootstrap?email=${encodeURIComponent(email)}`), {}, { retries: 6, delayMs: 2000 });
+async function bootstrap(userId = currentUserId) {
+  const payload = await fetchJsonWithWake(apiUrl(`/api/me/bootstrap?userId=${encodeURIComponent(userId)}`), {}, { retries: 6, delayMs: 2000 });
   await window.NFL_IDB.replaceAll(payload);
   await loadCache();
   return payload;
@@ -1365,7 +1377,7 @@ async function clearStaleUser() {
   const exists = cache.user && cache.users.some((user) => Number(user.id) === Number(cache.user.id));
   if (cache.user && !exists) {
     await window.NFL_IDB.clearUserScope();
-    currentEmail = '';
+    currentUserId = null;
     return loadCache();
   }
   return cache;
@@ -1378,13 +1390,15 @@ async function applySnapshot(payload) {
   await window.NFL_IDB.replaceAll(payload);
 
   if (sessionUser) {
-    const stillExists = (payload.users || []).some(
+    const freshUser = (payload.users || []).find(
       (user) => Number(user.id) === Number(sessionUser.id)
     );
-    if (stillExists) await window.NFL_IDB.setCurrentUser(sessionUser);
-    else {
+    if (freshUser) {
+      await window.NFL_IDB.setCurrentUser(freshUser);
+      currentUserId = Number(freshUser.id);
+    } else {
       await window.NFL_IDB.setCurrentUser(null);
-      currentEmail = '';
+      currentUserId = null;
     }
   }
 
@@ -1392,7 +1406,7 @@ async function applySnapshot(payload) {
 }
 
 async function syncNow(options = {}) {
-  const email = options.email || currentEmail;
+  const userId = options.userId || currentUserId;
   const onStatus = typeof options.onStatus === 'function' ? options.onStatus : null;
   const meta = await window.NFL_IDB.getSyncMeta();
   const cache = await loadCache();
@@ -1402,8 +1416,8 @@ async function syncNow(options = {}) {
     (cache.games.length > 0 && cache.teams.length === 0);
 
   if (needsSnapshot) {
-    const path = email
-      ? `/api/me/bootstrap?email=${encodeURIComponent(email)}`
+    const path = userId
+      ? `/api/me/bootstrap?userId=${encodeURIComponent(userId)}`
       : '/api/bootstrap';
     const payload = await fetchJsonWithWake(apiUrl(path), {}, {
       retries: 10,
@@ -1421,7 +1435,7 @@ async function syncNow(options = {}) {
   try {
     for (let page = 0; page < 20; page += 1) {
       const qs = new URLSearchParams({ since: String(since) });
-      if (email) qs.set('email', email);
+      if (userId) qs.set('userId', String(userId));
       payload = await fetchJsonWithWake(apiUrl(`/api/sync?${qs.toString()}`), {}, {
         retries: 8,
         delayMs: 2500,
@@ -1438,9 +1452,9 @@ async function syncNow(options = {}) {
       if (payload.forceSnapshot || !payload.hasMore) break;
     }
   } catch (error) {
-    if (email) {
+    if (userId) {
       if (onStatus) onStatus('Sync failed, retrying with a full snapshot…');
-      const snapshot = await fetchJsonWithWake(apiUrl(`/api/me/bootstrap?email=${encodeURIComponent(email)}`), {}, {
+      const snapshot = await fetchJsonWithWake(apiUrl(`/api/me/bootstrap?userId=${encodeURIComponent(userId)}`), {}, {
         retries: 10,
         delayMs: 2500,
         timeoutMs: 20000,
@@ -1456,23 +1470,25 @@ async function syncNow(options = {}) {
   return payload;
 }
 
-function showSignup(prefillEmail = '', noteText = '') {
+function showSignup(prefillIdentifier = '', noteText = '') {
   const panel = $('signupPanel');
   if (!panel) return;
   panel.hidden = false;
 
-  const signupEmail = $('signupEmail');
+  const signupPhone = $('signupPhone');
   const signupName = $('signupName');
-  const emailInput = $('emailInput');
+  const loginInput = $('loginInput');
   const note = $('signupNote');
+  const prefill = String(prefillIdentifier || (loginInput ? loginInput.value : '')).trim();
 
-  if (note) note.textContent = noteText || 'Adds a new user to the local users table.';
-  if (signupEmail) {
-    if (prefillEmail) signupEmail.value = prefillEmail;
-    else if (emailInput && !signupEmail.value) signupEmail.value = emailInput.value.trim();
+  if (note) note.textContent = noteText || 'Phone number and display name must both be unique.';
+  if (prefill && looksLikePhone(prefill) && signupPhone) signupPhone.value = prefill;
+  if (prefill && !looksLikePhone(prefill) && signupName) signupName.value = prefill;
+  if (prefill && looksLikePhone(prefill)) {
+    if (signupName) signupName.focus();
+  } else if (signupPhone) {
+    signupPhone.focus();
   }
-  if (prefillEmail && signupName) signupName.focus();
-  else if (signupEmail) signupEmail.focus();
 }
 
 function hideSignup() {
@@ -1481,39 +1497,179 @@ function hideSignup() {
 }
 
 async function signUp() {
-  const email = $('signupEmail') ? $('signupEmail').value.trim() : '';
+  const phoneNumber = $('signupPhone') ? $('signupPhone').value.trim() : '';
   const displayName = $('signupName') ? $('signupName').value.trim() : '';
-  if (!email || !displayName) {
-    setStatus('Enter a new email and display name', true);
+  if (!phoneNumber || !displayName) {
+    setStatus('Enter a phone number and display name', true);
     return;
   }
-  setStatus('Adding user…');
+  setStatus('Creating account…');
   try {
-    const response = await fetch(apiUrl('/api/users'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, displayName }),
-    });
-    if (!response.ok) throw new Error(await errorText(response));
-    const user = await response.json();
-    try {
-      await ensureTeamLogosCached();
-    } catch (logoError) {
-      console.warn('Could not cache team logos after signup', logoError);
-    }
+    const user = await fetchJsonWithWake(
+      apiUrl('/api/users'),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumber, displayName }),
+      },
+      { retries: 4, delayMs: 2000, timeoutMs: 15000, label: 'Signup', onStatus: (msg) => setStatus(msg) }
+    );
+    if (!user || !user.id) throw new Error('Signup failed: unexpected response from API.');
     hideSignup();
-    await signIn(user.email);
-    setStatus(`Added ${user.displayName}. Signed in.`);
+    lastLoginIdentifier = user.phoneNumber || phoneNumber;
+    await beginSession(user, { verifyAccount: true });
   } catch (error) {
-    setStatus(error.message, true);
+    setStatus((error && error.message) || 'Signup failed', true);
   }
 }
 
-async function signIn(email, promptSignupOnMissing = false) {
-  if (!email) {
-    setStatus('Enter your email', true);
+async function verifyAccountUniqueness(user) {
+  return fetchJsonWithWake(
+    apiUrl('/api/users/scrub'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: user.id }),
+    },
+    {
+      retries: 4,
+      delayMs: 2000,
+      timeoutMs: 15000,
+      label: 'Verifying account',
+      onStatus: (msg) => {
+        if (currentUserId === Number(user.id)) setStatus(msg);
+      },
+    }
+  );
+}
+
+async function revertSignup(user, message) {
+  await window.NFL_IDB.clearUserScope();
+  if (currentUserId === Number(user.id)) currentUserId = null;
+  lastActivityAt = Date.now();
+  await loadCache();
+  navigate('/login', true);
+  setStatus(
+    `Signup reverted: ${message} Sign in with your existing phone number or display name, or create an account with a different one.`,
+    true
+  );
+}
+
+async function beginSession(user, options = {}) {
+  await window.NFL_IDB.setCurrentUser(user);
+  currentUserId = Number(user.id);
+  lastLoginIdentifier = user.phoneNumber || user.displayName || lastLoginIdentifier;
+  lastActivityAt = Date.now();
+  weekPinnedByUser = false;
+  await loadCache();
+  navigate('/picks');
+  setStatus(
+    options.verifyAccount
+      ? `Signed in as ${user.displayName}. Verifying account…`
+      : `Signed in as ${user.displayName}. Syncing your picks…`
+  );
+
+  void (async () => {
+    const isCurrent = () => currentUserId === Number(user.id);
+
+    // Scrub runs first after signup so a duplicate phone/display can
+    // revert the account before any picks are downloaded or refreshed.
+    if (options.verifyAccount) {
+      try {
+        await verifyAccountUniqueness(user);
+      } catch (error) {
+        if (Number(error && error.status) === 409) {
+          await revertSignup(user, (error && error.message) || 'That phone number or display name is already in use.');
+          return;
+        }
+        console.warn('Account verification failed', error);
+        if (isCurrent()) {
+          setStatus(`Signed in as ${user.displayName}. Could not verify uniqueness yet (${error.message}).`);
+        }
+      }
+    }
+
+    if (!isCurrent()) return;
+    await runPostLoginWork(user);
+  })();
+}
+
+async function runPostLoginWork(user) {
+  const isCurrent = () => currentUserId === Number(user.id);
+  try {
+    await syncNow({
+      userId: user.id,
+      onStatus: (msg) => {
+        if (isCurrent()) setStatus(msg);
+      },
+    });
+    await loadCache();
+    await renderRoute();
+    if (isCurrent()) {
+      const pendingCount = queuedCountForUser(user.id);
+      if (pendingCount > 0) {
+        setStatus(`Signed in as ${user.displayName}. ${pendingCount} pending pick${pendingCount === 1 ? '' : 's'} uploading in background…`);
+        void flushQueuedPicks({ reason: 'boot-resume' })
+          .then((result) => {
+            if (!isCurrent()) return;
+            if (result && result.uploaded > 0) setStatus(`Signed in as ${user.displayName}. Uploaded ${result.uploaded} pending picks.`);
+          })
+          .catch((error) => {
+            if (!isCurrent()) return;
+            setStatus(`Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`, true);
+            scheduleQueuedFlushRetry('boot-resume-retry');
+          });
+      } else {
+        setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
+      }
+    }
+
+    try {
+      const refreshPayload = await refreshFromServer('current');
+      try {
+        await syncNow({ userId: user.id });
+        await loadCache();
+        if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
+          scheduleBackgroundSync();
+        }
+        if (isCurrent()) {
+          await renderRoute();
+          const queued = Number(refreshPayload?.enrichmentQueued || 0);
+          setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
+        }
+      } catch (e) {
+        console.warn('Post-login refresh sync failed', e);
+        if (isCurrent()) setStatus(`Signed in as ${user.displayName}. Picks synced, but score refresh sync failed.`, true);
+      }
+    } catch (refreshError) {
+      console.warn('Could not refresh from ESPN during login', refreshError);
+      if (isCurrent()) {
+        setStatus(`Signed in as ${user.displayName}. Picks synced. Could not refresh scores right now.`, true);
+      }
+    }
+
+    try {
+      await ensureTeamLogosCached();
+      await loadCache();
+      if (isCurrent() && routePathFromLocation() === '/picks') await renderRoute();
+    } catch (logoError) {
+      console.warn('Could not cache team logos after login', logoError);
+    }
+  } catch (syncError) {
+    console.warn('Post-login sync failed', syncError);
+    if (isCurrent()) {
+      setStatus(`Signed in as ${user.displayName}, but syncing picks failed: ${syncError.message}. Pull to refresh or try Refresh.`, true);
+    }
+  }
+}
+
+async function signIn(identifier, promptSignupOnMissing = false) {
+  const value = String(identifier || '').trim();
+  if (!value) {
+    setStatus('Enter a phone number or display name', true);
     return;
   }
+  lastLoginIdentifier = value;
   setStatus('Signing in…');
   try {
     const user = await fetchJsonWithWake(
@@ -1521,93 +1677,17 @@ async function signIn(email, promptSignupOnMissing = false) {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ identifier: value }),
       },
       { retries: 6, delayMs: 2000, timeoutMs: 15000, label: 'Login', onStatus: (msg) => setStatus(msg) }
     );
-    if (!user || !user.email) throw new Error('Login failed: unexpected response from API.');
-
-    // Save session and navigate immediately; do not block UI on sync/refresh.
-    await window.NFL_IDB.setCurrentUser(user);
-    currentEmail = user.email;
-    lastActivityAt = Date.now();
-    weekPinnedByUser = false;
-    await loadCache();
-    navigate('/picks');
-    setStatus(`Signed in as ${user.displayName}. Syncing your picks…`);
-
-    void (async () => {
-      try {
-        await syncNow({
-          email: user.email,
-          onStatus: (msg) => {
-            if (currentEmail === user.email) setStatus(msg);
-          },
-        });
-        await loadCache();
-        await renderRoute();
-        if (currentEmail === user.email) {
-          const pendingCount = queuedCountForUser(user.id);
-          if (pendingCount > 0) {
-            setStatus(`Signed in as ${user.displayName}. ${pendingCount} pending pick${pendingCount === 1 ? '' : 's'} uploading in background…`);
-            void flushQueuedPicks({ reason: 'boot-resume' })
-              .then((result) => {
-                if (currentEmail !== user.email) return;
-                if (result && result.uploaded > 0) setStatus(`Signed in as ${user.displayName}. Uploaded ${result.uploaded} pending picks.`);
-              })
-              .catch((error) => {
-                if (currentEmail !== user.email) return;
-                setStatus(`Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`, true);
-                scheduleQueuedFlushRetry('boot-resume-retry');
-              });
-          } else {
-            setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
-          }
-        }
-
-        try {
-          const refreshPayload = await refreshFromServer('current');
-          try {
-            await syncNow({ email: user.email });
-            await loadCache();
-            if (refreshPayload && Number(refreshPayload.enrichmentQueued || 0) > 0) {
-              scheduleBackgroundSync();
-            }
-            if (currentEmail === user.email) {
-              await renderRoute();
-              const queued = Number(refreshPayload?.enrichmentQueued || 0);
-              setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
-            }
-          } catch (e) {
-            console.warn('Post-login refresh sync failed', e);
-            if (currentEmail === user.email) setStatus(`Signed in as ${user.displayName}. Picks synced, but score refresh sync failed.`, true);
-          }
-        } catch (refreshError) {
-          console.warn('Could not refresh from ESPN during login', refreshError);
-          if (currentEmail === user.email) {
-            setStatus(`Signed in as ${user.displayName}. Picks synced. Could not refresh scores right now.`, true);
-          }
-        }
-
-        try {
-          await ensureTeamLogosCached();
-          await loadCache();
-          if (currentEmail === user.email && routePathFromLocation() === '/picks') await renderRoute();
-        } catch (logoError) {
-          console.warn('Could not cache team logos after login', logoError);
-        }
-      } catch (syncError) {
-        console.warn('Post-login sync failed', syncError);
-        if (currentEmail === user.email) {
-          setStatus(`Signed in as ${user.displayName}, but syncing picks failed: ${syncError.message}. Pull to refresh or try Refresh.`, true);
-        }
-      }
-    })();
+    if (!user || !user.id) throw new Error('Login failed: unexpected response from API.');
+    await beginSession(user, { verifyAccount: false });
   } catch (error) {
     const message = String((error && error.message) || error || 'Login failed');
-    if (promptSignupOnMissing && /No active user with that email/i.test(message)) {
+    if (promptSignupOnMissing && /No user with that phone number or display name/i.test(message)) {
       setStatus('');
-      showSignup(email, 'Please enter a Display name');
+      showSignup(value, 'No matching user. Create an account with a phone number and display name.');
       return;
     }
     setStatus(message, true);
@@ -1721,7 +1801,7 @@ async function flushQueuedPicks(options = {}) {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: user.email, items }),
+            body: JSON.stringify({ userId: user.id, items }),
           },
           {
             retries: 6,
@@ -1848,7 +1928,7 @@ async function savePicks() {
     const record = {
       key,
       userId: Number(user.id),
-      email: user.email,
+      phoneNumber: user.phoneNumber,
       gameId: String(game.espnId),
       seasonYear: Number(game.seasonYear),
       seasonTypeCode: Number(game.seasonTypeCode),
@@ -1969,7 +2049,7 @@ async function logOut(message = 'Logged out. Cached picks and standings stay in 
   }
 
   await window.NFL_IDB.clearUserScope();
-  currentEmail = '';
+  currentUserId = null;
   selectedGameId = '';
   selectedWeekKey = '';
   weekPinnedByUser = false;
@@ -2033,7 +2113,7 @@ document.addEventListener('click', async (event) => {
   const action = button.dataset.action;
 
   if (action === 'login') {
-    await signIn($('emailInput') ? $('emailInput').value.trim() : currentEmail, true);
+    await signIn($('loginInput') ? $('loginInput').value.trim() : lastLoginIdentifier, true);
   } else if (action === 'select-week') {
     const nextWeekKey = button.dataset.weekKey || '';
     if (nextWeekKey && nextWeekKey !== selectedWeekKey) {
@@ -2072,7 +2152,7 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Enter' || event.target.id !== 'emailInput') return;
+  if (event.key !== 'Enter' || event.target.id !== 'loginInput') return;
   event.preventDefault();
   signIn(event.target.value.trim(), true);
 });
@@ -2104,7 +2184,7 @@ function warmApi() {
     // Sync in background so cached UI renders immediately.
     (async () => {
       try {
-        await syncNow({ email: (currentCache && currentCache.user && currentCache.user.email) || currentEmail });
+        await syncNow({ userId: (currentCache && currentCache.user && currentCache.user.id) || currentUserId });
         const next = await loadCache();
         if (next.user && !(await window.NFL_IDB.hasTeamLogos())) {
           try {

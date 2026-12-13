@@ -18,18 +18,23 @@ npm start
 - GitHub Pages SPA support: `404.html` + the redirect-restore script in `index.html` preserve `/login`, `/picks`, `/leaderboard` deep links.
 
 
-Demo accounts from the sample seed: `ava@example.com`, `ben@example.com`,
-`carla@example.com`, `devin@example.com`, `elena@example.com`. They are absent
-after a data wipe; use the Signup link to add a new user.
+Demo accounts from the sample seed sign in by display name: `Ava Pickens`,
+`Ben Ziffer`, `Carla Lines`, `Devin Ormsby`, and `Elena Streak`. Existing
+databases also accept the placeholder phones `0000000001`–`0000000007` assigned
+during the phone-identity migration. They are absent after a data wipe; use the
+Signup link to add a new user.
 
 ## Pages
 
 - **`/login`** — a `Welcome to NFL Picks !!!` banner in place of the normal topbar
-  and its bottom rule, email entry, a Login button, a Signup link that reveals a
-  form for adding a user to `nfl.app_user`, and a rail of all 32 team logos.
-  Pressing Login or Enter with an unknown email opens the signup panel, copies the
-  email, and asks for a display name. New users are signed in automatically after
-  signup.
+  and its bottom rule, a phone-or-display-name entry, a Login button, a Signup
+  link that reveals a form for adding a user to `nfl.app_user`, and a rail of all
+  32 team logos.
+  Sign-in accepts a US phone number or a display name. Pressing Login or Enter
+  with an unknown identifier opens the signup panel and asks for a phone number
+  and display name. New users are signed in automatically after signup; a
+  uniqueness re-check then runs first and reverts the new account to the login
+  screen if the phone or display name is already in use.
 - **`/picks`** — a horizontal week strip with the current week auto-selected,
   and the selected week's games listed vertically below it. Selecting a game
   shows its final score/winner (completed) or current line (scheduled), the pick
@@ -73,9 +78,9 @@ done
 
 ## What is stored in IndexedDB
 
-Database: `nfl_picks_cache`, version 3.
+Database: `nfl_picks_cache`, version 6.
 
-- `currentUser` — the logged-in user's id, email, and display name. Session only;
+- `currentUser` — the logged-in user's id, phone number, and display name. Session only;
   only one session row is kept.
 - `users` — all active demo users.
 - `picks` — picks cached in this browser, persisted across logout and user
@@ -97,13 +102,16 @@ The full leaderboard and the compact highlights are both queries over the same
 
 ## API
 
-- `POST /api/login` — `{ email }`
-- `POST /api/users` — `{ email, displayName }`; creates a new active user
+- `POST /api/login` — `{ identifier }`; matches a US phone number or display name
+- `POST /api/users` — `{ phoneNumber, displayName }`; creates a new active user
+- `POST /api/users/scrub` — `{ userId }`; re-checks phone/display uniqueness and
+  deletes the freshly created account on a collision
 - `GET /api/bootstrap` — full snapshot without a session user
-- `GET /api/me/bootstrap?email=...` — full snapshot with a session user
-- `GET /api/sync?since=<revision>` — changed/new rows, tombstones, and leaderboard
+- `GET /api/me/bootstrap?userId=...` — full snapshot with a session user
+- `GET /api/sync?since=<revision>&userId=...` — changed/new rows, tombstones, and leaderboard
 - `GET /api/team-logos` — team logo images (base64) for one-time IndexedDB caching
-- `POST /api/picks` — `{ email, gameId, picks: [...] }`; returns saved rows
+- `POST /api/picks` — `{ userId, gameId, picks: [...] }`; returns saved rows
+- `POST /api/picks/batch` — `{ userId, items: [...] }`; uploads queued picks by week
 - `POST /api/settle` — runs `nfl.settle_completed_games()`
 
 Set `DATABASE_URL` to point at a different Postgres/Neon database. Migrations

@@ -1,7 +1,7 @@
 'use strict';
 
 const DB_NAME = 'nfl_picks_cache';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORES = [
   'currentUser',
   'users',
