@@ -96,6 +96,7 @@ a { color: var(--blue); }
 
 .nav-link:hover { background: #e0e7f0; }
 .nav-link.active { background: var(--ink); color: #fff; }
+button.nav-link { border: 0; background: transparent; font-family: inherit; cursor: pointer; }
 
 .user-chip {
   padding: 0.35rem 0.55rem;
@@ -261,6 +262,57 @@ td.negative { color: var(--negative); font-weight: 700; }
   margin: 0.8rem 0 0;
   color: var(--muted);
   font-size: 0.78rem;
+}
+
+/* Odds calculator dialog */
+body.modal-open { overflow: hidden; }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(1rem, 4vw, 3rem) 1rem;
+  overflow-y: auto;
+  background: rgba(18, 35, 59, 0.55);
+}
+.modal-backdrop[hidden] { display: none; }
+
+.modal {
+  width: min(680px, 100%);
+  padding: 1rem 1.1rem 1.15rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 18px 50px rgba(18, 35, 59, 0.3);
+}
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+.modal-head h2 { margin: 0; font-size: 1.1rem; }
+.modal-close {
+  min-width: 2.2rem;
+  min-height: 2.2rem;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.modal-close:hover { background: #e0e7f0; color: var(--ink); }
+.odds-calc-intro {
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
 /* Login page */

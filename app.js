@@ -503,6 +503,7 @@ function renderHeader(cache, path) {
   nav.append(headerLink('/login', 'Login', path));
   if (cache.user) nav.append(headerLink('/picks', 'Picks', path));
   nav.append(headerLink('/leaderboard', 'Leaderboard', path));
+  nav.append(headerButton('calculator', 'Odds Calculator', 'nav-link'));
   actions.append(nav);
 
   if (cache.user) {
@@ -1150,9 +1151,14 @@ function renderLeaderboard(cache) {
   highlights.append(head, renderHighlights(cache));
   page.append(highlights);
 
-  const oddsNote = node('div', 'panel odds-note');
-  oddsNote.append(node('h2', '', 'Odds & payout calculator'));
-  oddsNote.append(node('p', '', 'Enter odds and a wager to calculate profit and total payout.'));
+  return page;
+}
+
+let calculatorDialog = null;
+let calculatorReturnFocus = null;
+
+function renderOddsCalculator() {
+  const wrapper = node('div', 'odds-calculator');
 
   const calc = node('div', 'odds-calc');
   const oddsField = node('div', 'login-field odds-calc-field');
@@ -1254,9 +1260,82 @@ function renderLeaderboard(cache) {
   });
   update();
 
-  oddsNote.append(calc, results, note);
-  page.append(oddsNote);
-  return page;
+  wrapper.append(calc, results, note);
+  return wrapper;
+}
+
+function trapCalculatorFocus(event) {
+  if (event.key !== 'Tab' || !calculatorDialog) return;
+  const focusables = [...calculatorDialog.querySelectorAll('button, [href], input, select, textarea')]
+    .filter((element) => !element.disabled && element.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function ensureCalculatorDialog() {
+  if (calculatorDialog) return calculatorDialog;
+
+  const backdrop = node('div', 'modal-backdrop');
+  backdrop.hidden = true;
+
+  const dialog = node('div', 'modal');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-labelledby', 'calculatorTitle');
+
+  const head = node('div', 'modal-head');
+  const title = node('h2', '', 'Odds & payout calculator');
+  title.id = 'calculatorTitle';
+  const close = headerButton('close-calculator', '\u00d7', 'modal-close');
+  close.setAttribute('aria-label', 'Close calculator');
+  head.append(title, close);
+
+  const body = node('div', 'modal-body');
+  body.append(node('p', 'odds-calc-intro', 'Enter odds and a wager to calculate profit and total payout.'));
+  body.append(renderOddsCalculator());
+
+  dialog.append(head, body);
+  dialog.addEventListener('keydown', trapCalculatorFocus);
+  backdrop.append(dialog);
+
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop) closeCalculator();
+  });
+
+  document.body.append(backdrop);
+  calculatorDialog = backdrop;
+  return backdrop;
+}
+
+function openCalculator(trigger = null) {
+  const modal = ensureCalculatorDialog();
+  calculatorReturnFocus = trigger instanceof HTMLElement ? trigger : document.activeElement;
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  const oddsInput = modal.querySelector('#oddsCalcOdds');
+  if (oddsInput) {
+    oddsInput.focus();
+    if (typeof oddsInput.select === 'function') oddsInput.select();
+  }
+}
+
+function closeCalculator() {
+  if (!calculatorDialog || calculatorDialog.hidden) return;
+  calculatorDialog.hidden = true;
+  document.body.classList.remove('modal-open');
+  const target = calculatorReturnFocus && calculatorReturnFocus.isConnected
+    ? calculatorReturnFocus
+    : document.querySelector('button[data-action="calculator"]');
+  calculatorReturnFocus = null;
+  if (target && typeof target.focus === 'function') target.focus();
 }
 
 function isProtectedPath(path = routePathFromLocation()) {
@@ -2112,6 +2191,14 @@ document.addEventListener('click', async (event) => {
   if (!button) return;
   const action = button.dataset.action;
 
+  if (action === 'calculator') {
+    openCalculator(button);
+    return;
+  }
+  if (action === 'close-calculator') {
+    closeCalculator();
+    return;
+  }
   if (action === 'login') {
     await signIn($('loginInput') ? $('loginInput').value.trim() : lastLoginIdentifier, true);
   } else if (action === 'select-week') {
@@ -2152,6 +2239,11 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && calculatorDialog && !calculatorDialog.hidden) {
+    event.preventDefault();
+    closeCalculator();
+    return;
+  }
   if (event.key !== 'Enter' || event.target.id !== 'loginInput') return;
   event.preventDefault();
   signIn(event.target.value.trim(), true);

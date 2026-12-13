@@ -45,6 +45,9 @@ Signup link to add a new user.
   Viewable from cached data; the login banner has no navigation links. The
   signed-in user's current balance is shown at the top, and the signed-in user
   is always listed in the Overall highlight and in each week where they have a row.
+- An **Odds Calculator** button sits to the right of the Leaderboard link in the
+  header on the Picks and Leaderboard pages; it opens a dismissible dialog with
+  the odds and payout calculator.
 
 Highlights show `Avg Bet` immediately after `Wins–Losses`. Overall highlights show
 current balance (starting at $100,000 plus settled pick results).
