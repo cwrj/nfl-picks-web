@@ -919,6 +919,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
         (a.pickNo - b.pickNo) || String(a.placedAt).localeCompare(String(b.placedAt))
     );
   const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
+  const hasQueued = Boolean(queued && Array.isArray(queued.picks) && queued.picks.length);
 
   if (mine.length) {
     form.append(node('p', 'hint', 'Your saved picks for this game.'));
@@ -938,7 +939,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
       )
     );
     form.append(wrap);
-  } else if (queued && Array.isArray(queued.picks) && queued.picks.length) {
+  } else if (hasQueued) {
     const order = { spread: 1, total: 2, moneyline: 3 };
     const rows = queued.picks
       .slice()
@@ -964,22 +965,14 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
   }
   if (mine.length) return;
 
-  if (queued) {
-    form.append(node('p', 'hint', 'It will upload on timeout, week change, refresh, or when all pickable games in the week are queued.'));
+  if (hasQueued) {
+    form.append(node('p', 'hint', 'These picks are pending upload. You cannot make or save new picks for this game until they finish uploading.'));
+    return;
   }
 
   if (!gameQuotes.length) {
     form.append(emptyMessage('Odds are not available for this game yet.'));
     return;
-  }
-
-  const queuedPrefSides = {};
-  const queuedPrefStakes = {};
-  if (queued && Array.isArray(queued.picks)) {
-    for (const p of queued.picks) {
-      queuedPrefSides[p.marketType] = p.side;
-      queuedPrefStakes[p.marketType] = String(Number(p.stakeAmount));
-    }
   }
 
   for (const market of ['spread', 'total', 'moneyline']) {
@@ -997,7 +990,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
       option.value = String(quote.id);
       select.append(option);
     }
-    const preferredSide = queuedPrefSides[market] || previousSides[market];
+    const preferredSide = previousSides[market];
     const preferred = choices.find((q) => q.side === preferredSide);
     if (preferred) select.value = String(preferred.id);
     row.append(select);
@@ -1010,7 +1003,7 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
       option.value = String(amount);
       stakeSelect.append(option);
     }
-    stakeSelect.value = queuedPrefStakes[market] || previousStakes[market] || preferredStakeByMarket[market] || '100';
+    stakeSelect.value = previousStakes[market] || preferredStakeByMarket[market] || '100';
     row.append(stakeSelect);
     form.append(row);
   }
@@ -2180,9 +2173,12 @@ async function savePicks() {
     if (gameHasServerPicks(currentCache, game.espnId, user.id)) {
       throw new Error('Picks already exist for this user and game.');
     }
+    const key = pickQueueKey(user.id, game.espnId);
+    if (queuedPicksByGame.has(key)) {
+      throw new Error('Picks for this game are pending upload. Wait for the upload to finish before making new picks.');
+    }
 
     const picks = collectPickFormSelections(form, selectedGameId);
-    const key = pickQueueKey(user.id, game.espnId);
     const existing = queuedPicksByGame.get(key);
     const record = {
       key,
