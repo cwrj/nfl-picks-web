@@ -446,20 +446,20 @@ body.modal-open { overflow: hidden; }
   border-bottom: 2px solid var(--ink);
 }
 
-.logo-rail .team-logo--rail { width: 28px; height: 28px; opacity: 0.72; }
+.logo-rail .team-logo--rail { width: 52px; height: 52px; opacity: 0.9; }
 
 /* Matchups and logos */
 
 .matchup { display: flex; align-items: center; justify-content: center; gap: 0.5rem; }
 .matchup-side { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
-.matchup-abbr { font: 700 0.72rem/1 var(--display); color: var(--muted); }
-.matchup-record { font: 600 0.66rem/1 var(--display); color: var(--muted); letter-spacing: 0.02em; }
+.matchup-abbr { font: 700 0.8rem/1 var(--display); color: var(--muted); }
+.matchup-record { font: 600 0.72rem/1 var(--display); color: var(--muted); letter-spacing: 0.02em; }
 .matchup-at { color: var(--muted); font-size: 0.8rem; }
 
 .team-logo { display: block; object-fit: contain; flex: none; }
 .team-logo--small { width: 34px; height: 34px; }
-.team-logo--tiny { width: 22px; height: 22px; }
-.team-logo--rail { width: 28px; height: 28px; }
+.team-logo--tiny { width: 44px; height: 44px; }
+.team-logo--rail { width: 52px; height: 52px; }
 
 .logo-fallback {
   display: inline-grid;
@@ -471,8 +471,8 @@ body.modal-open { overflow: hidden; }
 }
 
 .logo-fallback--small { width: 34px; height: 34px; }
-.logo-fallback--tiny { width: 22px; height: 22px; font-size: 0.6rem; }
-.logo-fallback--rail { width: 28px; height: 28px; font-size: 0.6rem; }
+.logo-fallback--tiny { width: 44px; height: 44px; font-size: 0.8rem; }
+.logo-fallback--rail { width: 52px; height: 52px; font-size: 0.8rem; }
 
 /* Picks page */
 
@@ -539,7 +539,7 @@ body.modal-open { overflow: hidden; }
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.65rem 0.7rem;
-  min-height: 3.25rem;
+  min-height: 4.5rem;
   border: 0;
   border-top: 1px solid var(--rule);
   background: transparent;
@@ -551,8 +551,8 @@ body.modal-open { overflow: hidden; }
 
 .game-row:hover { background: #e2e9f2; }
 .game-row.selected { background: #dce7f5; box-shadow: inset 3px 0 var(--blue); }
-.game-row .matchup { justify-content: flex-start; gap: 0.35rem; flex-wrap: wrap; }
-.game-row .matchup-at { font-size: 0.7rem; }
+.game-row .matchup { flex: 1 1 auto; justify-content: center; gap: 0.7rem; flex-wrap: wrap; }
+.game-row .matchup-at { font-size: 0.8rem; }
 .game-row-result { color: var(--muted); font: 700 0.72rem/1.2 var(--display); white-space: nowrap; margin-left: auto; }
 
 .pick-dropdown {
@@ -633,8 +633,8 @@ body.modal-open { overflow: hidden; }
   .pick-market { grid-template-columns: 1fr; gap: 0.35rem; padding: 0.65rem 0; border-bottom: 1px solid #dbe3ee; }
   .pick-market:last-of-type { border-bottom: 0; padding-bottom: 0; }
   .pick-market-label { font-size: 0.84rem; }
-  .game-row { flex-direction: column; align-items: flex-start; gap: 0.4rem; }
-  .game-row-result { margin-left: 0; white-space: normal; }
+  .game-row { flex-direction: column; align-items: center; gap: 0.4rem; text-align: center; }
+  .game-row-result { margin-left: 0; white-space: normal; text-align: center; }
   .login-card { padding: 1rem; }
   .login-form { flex-direction: column; align-items: stretch; }
   .login-form .btn { width: 100%; }
@@ -642,7 +642,8 @@ body.modal-open { overflow: hidden; }
   .form-actions { justify-content: stretch; }
   .form-actions .btn { width: 100%; min-width: 0; }
   .logo-rail { gap: 0.45rem; padding: 0.75rem 0.25rem; }
-  .logo-rail .team-logo--rail { width: 24px; height: 24px; }
+  .logo-rail .team-logo--rail { width: 40px; height: 40px; }
+  .logo-rail .logo-fallback--rail { width: 40px; height: 40px; }
   th, td { padding: 0.45rem 0.5rem; }
   .kpi-grid { grid-template-columns: 1fr 1fr; }
 }
