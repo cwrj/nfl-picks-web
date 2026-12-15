@@ -549,14 +549,15 @@ function matchupNode(game, teamMap, variant = 'small') {
   const away = teamMap.get(String(game.awayTeamId));
   const home = teamMap.get(String(game.homeTeamId));
 
-  const side = (team, sideName) => {
+  const side = (team, sideName, record) => {
     const part = node('div', `matchup-side matchup-side--${sideName}`);
     part.append(logoImg(team, variant));
     part.append(node('span', 'matchup-abbr', team ? team.abbreviation : '—'));
+    part.append(node('span', 'matchup-record', String(record || '—')));
     return part;
   };
 
-  wrap.append(side(away, 'away'), node('span', 'matchup-at', '@'), side(home, 'home'));
+  wrap.append(side(away, 'away', game.awayRecord), node('span', 'matchup-at', '@'), side(home, 'home', game.homeRecord));
   return wrap;
 }
 
@@ -760,105 +761,22 @@ function renderPicks(cache) {
     node(
       'p',
       '',
-      `Every game by week. Select a game to see its result and all cached picks. ${userBalanceLabel(cache)}${queuedNote}`
+      `Every game by week. Select a game to make picks. ${userBalanceLabel(cache)}${queuedNote}`
     )
   );
   page.append(heading);
 
-  const grid = node('div', 'picks-grid');
   const main = node('div', 'picks-main');
-
   const browserHead = node('div', 'side-head');
   browserHead.append(node('h2', '', 'Games by week'));
   browserHead.append(node('span', 'hint', `${cache.games.length} games cached`));
   main.append(browserHead);
+
   const browser = node('div', 'panel game-browser');
   browser.id = 'gameBrowser';
   main.append(browser);
-
-  const detail = node('div', 'panel hero game-detail');
-  detail.id = 'matchupHero';
-  main.append(detail);
-
-  const form = node('div', 'panel pick-form');
-  form.id = 'pickForm';
-  main.append(form);
-
-  const aside = node('aside', 'picks-side');
-  const sideHead = node('div', 'side-head');
-  sideHead.append(node('h2', '', 'Your picks for this game'));
-  sideHead.append(node('span', 'hint', 'Signed-in user'));
-  aside.append(sideHead);
-  const table = node('div', 'panel table-wrap');
-  table.id = 'picksTable';
-  aside.append(table);
-
-  grid.append(main, aside);
-  page.append(grid);
+  page.append(main);
   return page;
-}
-
-function renderPicksTable(cache, game) {
-  const container = $('picksTable');
-  if (!container) return;
-  if (!game) {
-    container.replaceChildren(emptyMessage('Select a game to see your picks.'));
-    return;
-  }
-  if (!cache.user) {
-    container.replaceChildren(emptyMessage('Sign in to see your picks.'));
-    return;
-  }
-
-  const picks = cache.picks
-    .filter(
-      (pick) =>
-        String(pick.gameId) === String(game.espnId) &&
-        Number(pick.userId) === Number(cache.user.id)
-    )
-    .sort(
-      (a, b) =>
-        (a.pickNo - b.pickNo) || String(a.placedAt).localeCompare(String(b.placedAt))
-    );
-
-  if (!picks.length) {
-    const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
-    if (queued && Array.isArray(queued.picks) && queued.picks.length) {
-      const order = { spread: 1, total: 2, moneyline: 3 };
-      const rows = queued.picks
-        .slice()
-        .sort((a, b) => (order[a.marketType] || 99) - (order[b.marketType] || 99))
-        .map((pick) => [
-          pick.marketType,
-          pick.side,
-          money(pick.stakeAmount),
-          pick.americanOddsAtPick,
-          label(pick.lineValueAtPick),
-          'pending',
-          '—',
-        ]);
-      const wrap = node('div');
-      wrap.append(node('p', 'hint', 'Pending upload (saved locally, not uploaded to Postgres yet).'));
-      wrap.append(makeTable(['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'], rows));
-      container.replaceChildren(wrap);
-      return;
-    }
-    container.replaceChildren(emptyMessage('No picks cached for you for this game.'));
-    return;
-  }
-
-  const rows = picks.map((pick) => [
-    pick.marketType,
-    pick.side,
-    money(pick.stakeAmount),
-    pick.americanOddsAtPick,
-    label(pick.lineValueAtPick),
-    pick.status,
-    cell(signedMoney(pick.profitAmount), profitClass(pick.profitAmount)),
-  ]);
-  container.replaceChildren(
-    makeTable(['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'], rows)
-  );
 }
 
 function allGames(cache) {
@@ -967,7 +885,8 @@ function renderGameBrowser(cache, games) {
     button.type = 'button';
     button.dataset.action = 'select-game';
     button.dataset.gameId = String(game.espnId);
-    button.setAttribute('aria-pressed', String(selected));
+    button.setAttribute('aria-expanded', String(selected));
+    button.setAttribute('aria-controls', 'pickForm');
     button.append(matchupNode(game, cache.teamMap, 'tiny'));
     button.append(node('span', 'game-row-result', gameScoreText(game, cache.teamMap)));
     list.append(button);
@@ -985,29 +904,68 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
   head.append(node('span', 'hint', 'One spread, one total, one moneyline'));
   form.append(head);
 
-  if (game.completed) {
-    form.append(emptyMessage('This game is final. Picks are closed.'));
-    return;
-  }
   if (!cache.user) {
     form.append(emptyMessage('Sign in to save picks for this game.'));
     return;
   }
 
-  const mine = cache.picks.filter(
-    (pick) =>
-      String(pick.gameId) === String(game.espnId) && Number(pick.userId) === Number(cache.user.id)
-  );
-  if (mine.length) {
-    form.append(
-      emptyMessage('You already saved three picks for this game. They are listed on the right.')
+  const mine = cache.picks
+    .filter(
+      (pick) =>
+        String(pick.gameId) === String(game.espnId) && Number(pick.userId) === Number(cache.user.id)
+    )
+    .sort(
+      (a, b) =>
+        (a.pickNo - b.pickNo) || String(a.placedAt).localeCompare(String(b.placedAt))
     );
-    return;
+  const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
+
+  if (mine.length) {
+    form.append(node('p', 'hint', 'Your saved picks for this game.'));
+    const wrap = node('div', 'table-wrap');
+    wrap.append(
+      makeTable(
+        ['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'],
+        mine.map((pick) => [
+          pick.marketType,
+          pick.side,
+          money(pick.stakeAmount),
+          pick.americanOddsAtPick,
+          label(pick.lineValueAtPick),
+          pick.status,
+          cell(signedMoney(pick.profitAmount), profitClass(pick.profitAmount)),
+        ])
+      )
+    );
+    form.append(wrap);
+  } else if (queued && Array.isArray(queued.picks) && queued.picks.length) {
+    const order = { spread: 1, total: 2, moneyline: 3 };
+    const rows = queued.picks
+      .slice()
+      .sort((a, b) => (order[a.marketType] || 99) - (order[b.marketType] || 99))
+      .map((pick) => [
+        pick.marketType,
+        pick.side,
+        money(pick.stakeAmount),
+        pick.americanOddsAtPick,
+        label(pick.lineValueAtPick),
+        'pending',
+        '—',
+      ]);
+    form.append(node('p', 'hint', `Pending upload for Week ${game.week} (saved locally, not in Postgres yet).`));
+    const wrap = node('div', 'table-wrap');
+    wrap.append(makeTable(['Market', 'Side', 'Stake', 'Odds', 'Line', 'Status', 'Profit'], rows));
+    form.append(wrap);
   }
 
-  const queued = queuedPicksByGame.get(pickQueueKey(cache.user.id, game.espnId));
+  if (game.completed) {
+    form.append(emptyMessage('This game is final. Picks are closed.'));
+    return;
+  }
+  if (mine.length) return;
+
   if (queued) {
-    form.append(emptyMessage(`Pending upload (Week ${game.week}, saved locally). It will upload on timeout, week change, refresh, or when all pickable games in the week are queued.`));
+    form.append(node('p', 'hint', 'It will upload on timeout, week change, refresh, or when all pickable games in the week are queued.'));
   }
 
   if (!gameQuotes.length) {
@@ -1063,38 +1021,35 @@ function renderPickForm(cache, game, gameQuotes, previousStakes, previousSides) 
 }
 
 function renderGameArea(cache) {
-  const detail = $('matchupHero');
-  const form = $('pickForm');
-  if (!detail || !form) return;
   const browser = $('gameBrowser');
   const previousWeekKey = browser?.dataset.weekKey || '';
   const browserScrollTop = browser?.querySelector('.week-game-list')?.scrollTop || 0;
 
   const previousStakes = {};
   const previousSides = {};
-  for (const select of form.querySelectorAll('select[data-stake-market]')) {
-    previousStakes[select.dataset.stakeMarket] = select.value;
-    preferredStakeByMarket[select.dataset.stakeMarket] = select.value;
-  }
-  for (const select of form.querySelectorAll('select[data-market]')) {
-    const quote = cache.quotes.find((q) => String(q.id) === select.value);
-    if (quote) previousSides[quote.marketType] = quote.side;
+  const existingForm = $('pickForm');
+  if (existingForm) {
+    for (const select of existingForm.querySelectorAll('select[data-stake-market]')) {
+      previousStakes[select.dataset.stakeMarket] = select.value;
+      preferredStakeByMarket[select.dataset.stakeMarket] = select.value;
+    }
+    for (const select of existingForm.querySelectorAll('select[data-market]')) {
+      const quote = cache.quotes.find((q) => String(q.id) === select.value);
+      if (quote) previousSides[quote.marketType] = quote.side;
+    }
   }
 
   const games = allGames(cache);
   if (!games.length) {
     renderGameBrowser(cache, games);
-    detail.replaceChildren(emptyMessage('No games cached yet.'));
-    form.replaceChildren(emptyMessage('Add games through the importer to make picks.'));
-    renderPicksTable(cache, null);
     return;
   }
 
   const groups = weekGroups(games);
-  let game = games.find((g) => String(g.espnId) === selectedGameId) || null;
-  if (game) selectedWeekKey = weekKey(game);
+  const selectedGame = games.find((g) => String(g.espnId) === selectedGameId) || null;
+  if (selectedGame) selectedWeekKey = weekKey(selectedGame);
 
-  if (!weekPinnedByUser && !game) {
+  if (!weekPinnedByUser && !selectedGame) {
     const preferred = currentWeekKey(groups);
     if (preferred) selectedWeekKey = preferred;
   }
@@ -1106,7 +1061,7 @@ function renderGameArea(cache) {
 
   // If a stale/completed week was left selected (common after login cache render),
   // auto-advance to the actual current week unless the user manually picked a week.
-  if (!weekPinnedByUser && !game) {
+  if (!weekPinnedByUser && !selectedGame) {
     const preferred = currentWeekKey(groups);
     const preferredGroup = groups.find((group) => group.key === preferred);
     const activeHasOpenGames = activeGroup.games.some((g) => !g.completed);
@@ -1116,13 +1071,8 @@ function renderGameArea(cache) {
   }
   selectedWeekKey = activeGroup.key;
 
-  if (!game || weekKey(game) !== activeGroup.key) {
-    const quoted = new Set(cache.quotes.map((quote) => String(quote.gameId)));
-    game =
-      activeGroup.games.find((g) => !g.completed && quoted.has(String(g.espnId))) ||
-      activeGroup.games.find((g) => !g.completed) ||
-      activeGroup.games[0];
-    selectedGameId = String(game.espnId);
+  if (selectedGame && weekKey(selectedGame) !== activeGroup.key) {
+    selectedGameId = '';
   }
 
   renderGameBrowser(cache, games);
@@ -1131,41 +1081,22 @@ function renderGameArea(cache) {
     gameList.scrollTop = browserScrollTop;
   }
 
-  const gameQuotes = cache.quotes.filter((q) => String(q.gameId) === selectedGameId);
-  detail.replaceChildren();
-  const heroTop = node('div', 'hero-top');
-  heroTop.append(node('span', 'hero-week', `Week ${label(game.week)} · ${game.seasonYear}`));
-  heroTop.append(node('span', 'hero-name', game.shortName || game.name));
-  detail.append(heroTop);
-  detail.append(matchupNode(game, cache.teamMap, 'hero'));
+  const game = selectedGameId
+    ? games.find((g) => String(g.espnId) === selectedGameId && weekKey(g) === activeGroup.key)
+    : null;
+  const selectedRow = $('gameBrowser')?.querySelector('.game-row.selected');
+  if (!game || !selectedRow) return;
 
-  if (game.completed) {
-    detail.append(node('p', 'hero-score', gameScoreText(game, cache.teamMap)));
-    detail.append(
-      node(
-        'p',
-        'hero-line',
-        game.homeWinner
-          ? `${cache.teamMap.get(String(game.homeTeamId))?.abbreviation || 'Home'} won`
-          : game.awayWinner
-            ? `${cache.teamMap.get(String(game.awayTeamId))?.abbreviation || 'Away'} won`
-            : 'Final'
-      )
-    );
-  } else {
-    const spread = gameQuotes.find((q) => q.marketType === 'spread' && q.side === 'home');
-    const total = gameQuotes.find((q) => q.marketType === 'total' && q.side === 'over');
-    detail.append(
-      node(
-        'p',
-        'hero-line',
-        `Home ${lineText(spread ? spread.lineValue : null)} · Total ${total ? total.lineValue : '—'}`
-      )
-    );
-  }
+  const form = node('div', 'pick-dropdown');
+  form.id = 'pickForm';
+  selectedRow.after(form);
+  selectedRow.setAttribute('aria-expanded', 'true');
 
+  const gameQuotes = cache.quotes.filter((q) => String(q.gameId) === String(game.espnId));
   renderPickForm(cache, game, gameQuotes, previousStakes, previousSides);
-  renderPicksTable(cache, game);
+  requestAnimationFrame(() => {
+    if (form.isConnected) form.scrollIntoView({ block: 'nearest' });
+  });
 }
 
 function renderKpis(board) {
@@ -2523,8 +2454,12 @@ document.addEventListener('click', async (event) => {
     selectedGameId = '';
     renderGameArea(currentCache);
   } else if (action === 'select-game') {
-    selectedGameId = button.dataset.gameId;
+    const gameId = String(button.dataset.gameId || '');
+    selectedGameId = selectedGameId === gameId ? '' : gameId;
     renderGameArea(currentCache);
+    requestAnimationFrame(() => {
+      document.querySelector('.game-row.selected')?.focus({ preventScroll: true });
+    });
   } else if (action === 'save-picks') {
     await savePicks();
   } else if (action === 'refresh') {
