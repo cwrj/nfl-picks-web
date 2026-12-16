@@ -1871,7 +1871,6 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
   run.group('picks', 'Your picks');
   run.group('pending', 'Pending picks');
   run.group('scores', 'Scores & odds');
-  run.group('logos', 'Team logos');
 
   try {
     run.task('picks', 'sync', 'Sync your picks', 'active');
@@ -1943,15 +1942,18 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
       }
     }
 
-    run.task('logos', 'cache', 'Cache team logos', 'active');
-    try {
-      await ensureTeamLogosCached();
-      await loadCache();
-      run.task('logos', 'cache', 'Cache team logos', 'done');
-      if (isCurrent() && routePathFromLocation() === '/picks') await renderRoute();
-    } catch (logoError) {
-      run.task('logos', 'cache', 'Cache team logos', 'error', logoError.message);
-      console.warn('Could not cache team logos after login', logoError);
+    if (!(await window.NFL_IDB.hasTeamLogos())) {
+      run.group('logos', 'Team logos');
+      run.task('logos', 'cache', 'Cache team logos', 'active');
+      try {
+        await ensureTeamLogosCached();
+        await loadCache();
+        run.task('logos', 'cache', 'Cache team logos', 'done');
+        if (isCurrent() && routePathFromLocation() === '/picks') await renderRoute();
+      } catch (logoError) {
+        run.task('logos', 'cache', 'Cache team logos', 'error', logoError.message);
+        console.warn('Could not cache team logos after login', logoError);
+      }
     }
 
     run.finish(
