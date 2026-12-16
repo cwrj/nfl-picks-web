@@ -45,9 +45,9 @@ Signup link to add a new user.
   inline in the dropdown. Wagers are chosen in $5 increments. Requires a cached
   user. The signed-in user's current balance is shown at the top.
 - **`/leaderboard`** — KPI cards and top-three highlights per week and overall.
-  Viewable from cached data; the login banner has no navigation links. The
-  signed-in user's current balance is shown at the top, and the signed-in user
-  is always listed in the Overall highlight and in each week where they have a row.
+  Requires a signed-in user (same idle timeout as `/picks`). The signed-in
+  user's current balance is shown at the top, and the signed-in user is always
+  listed in the Overall highlight and in each week where they have a row.
 - An **Odds Calculator** button sits to the right of the Leaderboard link in the
   header on the Picks and Leaderboard pages; it opens a dismissible dialog with
   the odds and payout calculator.

@@ -684,7 +684,7 @@ function renderHeader(cache, path) {
   const actions = node('div', 'header-actions');
   const nav = node('nav', 'nav');
   nav.setAttribute('aria-label', 'Pages');
-  nav.append(headerLink('/login', 'Login', path));
+  if (!cache.user) nav.append(headerLink('/login', 'Login', path));
   if (cache.user) nav.append(headerLink('/picks', 'Picks', path));
   nav.append(headerLink('/leaderboard', 'Leaderboard', path));
   nav.append(headerButton('calculator', 'Odds Calculator', 'nav-link'));
@@ -1518,11 +1518,7 @@ async function renderRoute() {
   }
 
   const cache = await loadCache();
-  if (path === '/picks' && !cache.user) {
-    navigate('/login', true);
-    return;
-  }
-  if (path === '/leaderboard' && !cache.board.length && !cache.user) {
+  if ((path === '/picks' || path === '/leaderboard') && !cache.user) {
     navigate('/login', true);
     return;
   }
