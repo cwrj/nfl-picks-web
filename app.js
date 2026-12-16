@@ -84,8 +84,28 @@ const LOGO_TEAMS = [
   { fullName: 'Washington Commanders', abbreviation: 'WAS' },
 ];
 
+const LAST_LOGIN_KEY = 'nfl_last_login_identifier';
+
+function readStoredLoginIdentifier() {
+  try {
+    return localStorage.getItem(LAST_LOGIN_KEY) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function rememberLoginIdentifier(value) {
+  const identifier = String(value || '').trim();
+  if (!identifier) return;
+  try {
+    localStorage.setItem(LAST_LOGIN_KEY, identifier);
+  } catch (_) {
+    // storage can be unavailable in private modes
+  }
+}
+
 let currentUserId = null;
-let lastLoginIdentifier = '';
+let lastLoginIdentifier = readStoredLoginIdentifier();
 let selectedGameId = '';
 let selectedWeekKey = '';
 let currentCache = null;
@@ -1514,18 +1534,60 @@ function dataUrlToBlob(base64, mimeType = 'image/png') {
   return new Blob([bytes], { type: mimeType });
 }
 
+async function loadStaticTeamLogos() {
+  const manifestUrl = new URL('logos/manifest.json', document.baseURI).href;
+  const response = await fetch(manifestUrl, { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`Logo manifest unavailable (${response.status})`);
+  const manifest = await response.json();
+  const entries = Array.isArray(manifest.logos) ? manifest.logos : [];
+  const results = await Promise.allSettled(
+    entries.map(async (entry) => {
+      const url = new URL(entry.file, manifestUrl).href;
+      const image = await fetch(url);
+      if (!image.ok) throw new Error(`${entry.file}: HTTP ${image.status}`);
+      const blob = await image.blob();
+      return {
+        espnId: String(entry.espnId),
+        abbreviation: entry.abbreviation || '',
+        fullName: entry.fullName || '',
+        mimeType: entry.mimeType || blob.type || 'image/png',
+        blob,
+      };
+    })
+  );
+  return results
+    .filter((result) => result.status === 'fulfilled')
+    .map((result) => result.value);
+}
+
 async function ensureTeamLogosCached(force = false) {
   const existing = await window.NFL_IDB.getTeamLogos();
   if (!force && existing.length >= 32) return existing.length;
 
-  const payload = await fetchJsonWithWake(apiUrl('/api/team-logos'), {}, { retries: 6, delayMs: 2000 });
-  const logos = (payload.logos || []).map((logo) => ({
-    espnId: logo.espnId,
-    abbreviation: logo.abbreviation,
-    fullName: logo.fullName,
-    mimeType: logo.mimeType || 'image/png',
-    blob: dataUrlToBlob(logo.imageBase64, logo.mimeType || 'image/png'),
-  }));
+  let logos = [];
+  try {
+    logos = await loadStaticTeamLogos();
+  } catch (error) {
+    console.warn('Static team logos unavailable; falling back to the API', error);
+  }
+
+  if (logos.length < 32) {
+    const payload = await fetchJsonWithWake(apiUrl('/api/team-logos'), {}, { retries: 6, delayMs: 2000 });
+    const byId = new Map(logos.map((logo) => [String(logo.espnId), logo]));
+    for (const logo of payload.logos || []) {
+      const id = String(logo.espnId);
+      if (byId.has(id)) continue;
+      byId.set(id, {
+        espnId: logo.espnId,
+        abbreviation: logo.abbreviation,
+        fullName: logo.fullName,
+        mimeType: logo.mimeType || 'image/png',
+        blob: dataUrlToBlob(logo.imageBase64, logo.mimeType || 'image/png'),
+      });
+    }
+    logos = [...byId.values()];
+  }
+
   if (logos.length) await window.NFL_IDB.putTeamLogos(logos);
   return logos.length;
 }
@@ -1744,6 +1806,7 @@ async function beginSession(user, options = {}) {
   await window.NFL_IDB.setCurrentUser(user);
   currentUserId = Number(user.id);
   lastLoginIdentifier = user.phoneNumber || user.displayName || lastLoginIdentifier;
+  rememberLoginIdentifier(lastLoginIdentifier);
   lastActivityAt = Date.now();
   weekPinnedByUser = false;
   await loadCache();
@@ -2519,8 +2582,7 @@ function warmApi() {
         await syncNow({ userId: (currentCache && currentCache.user && currentCache.user.id) || currentUserId });
         run.task('boot', 'sync', 'Sync with the server', 'done');
 
-        const next = await loadCache();
-        if (next.user && !(await window.NFL_IDB.hasTeamLogos())) {
+        if (!(await window.NFL_IDB.hasTeamLogos())) {
           run.task('boot', 'logos', 'Cache team logos', 'active');
           try {
             await ensureTeamLogosCached();

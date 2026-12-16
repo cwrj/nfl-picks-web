@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "logos": [
+    {
+      "espnId": "22",
+      "abbreviation": "ARI",
+      "fullName": "Arizona Cardinals",
+      "file": "arizona-cardinals.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "1",
+      "abbreviation": "ATL",
+      "fullName": "Atlanta Falcons",
+      "file": "atlanta-falcons.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "33",
+      "abbreviation": "BAL",
+      "fullName": "Baltimore Ravens",
+      "file": "baltimore-ravens.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "2",
+      "abbreviation": "BUF",
+      "fullName": "Buffalo Bills",
+      "file": "buffalo-bills.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "29",
+      "abbreviation": "CAR",
+      "fullName": "Carolina Panthers",
+      "file": "carolina-panthers.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "3",
+      "abbreviation": "CHI",
+      "fullName": "Chicago Bears",
+      "file": "chicago-bears.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "4",
+      "abbreviation": "CIN",
+      "fullName": "Cincinnati Bengals",
+      "file": "cincinnati-bengals.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "5",
+      "abbreviation": "CLE",
+      "fullName": "Cleveland Browns",
+      "file": "cleveland-browns.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "6",
+      "abbreviation": "DAL",
+      "fullName": "Dallas Cowboys",
+      "file": "dallas-cowboys.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "7",
+      "abbreviation": "DEN",
+      "fullName": "Denver Broncos",
+      "file": "denver-broncos.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "8",
+      "abbreviation": "DET",
+      "fullName": "Detroit Lions",
+      "file": "detroit-lions.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "9",
+      "abbreviation": "GB",
+      "fullName": "Green Bay Packers",
+      "file": "green-bay-packers.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "34",
+      "abbreviation": "HOU",
+      "fullName": "Houston Texans",
+      "file": "houston-texans.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "11",
+      "abbreviation": "IND",
+      "fullName": "Indianapolis Colts",
+      "file": "indianapolis-colts.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "30",
+      "abbreviation": "JAX",
+      "fullName": "Jacksonville Jaguars",
+      "file": "jacksonville-jaguars.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "12",
+      "abbreviation": "KC",
+      "fullName": "Kansas City Chiefs",
+      "file": "kansas-city-chiefs.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "13",
+      "abbreviation": "LV",
+      "fullName": "Las Vegas Raiders",
+      "file": "las-vegas-raiders.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "24",
+      "abbreviation": "LAC",
+      "fullName": "Los Angeles Chargers",
+      "file": "los-angeles-chargers.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "14",
+      "abbreviation": "LAR",
+      "fullName": "Los Angeles Rams",
+      "file": "los-angeles-rams.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "15",
+      "abbreviation": "MIA",
+      "fullName": "Miami Dolphins",
+      "file": "miami-dolphins.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "16",
+      "abbreviation": "MIN",
+      "fullName": "Minnesota Vikings",
+      "file": "minnesota-vikings.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "17",
+      "abbreviation": "NE",
+      "fullName": "New England Patriots",
+      "file": "new-england-patriots.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "18",
+      "abbreviation": "NO",
+      "fullName": "New Orleans Saints",
+      "file": "new-orleans-saints.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "19",
+      "abbreviation": "NYG",
+      "fullName": "New York Giants",
+      "file": "new-york-giants.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "20",
+      "abbreviation": "NYJ",
+      "fullName": "New York Jets",
+      "file": "new-york-jets.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "21",
+      "abbreviation": "PHI",
+      "fullName": "Philadelphia Eagles",
+      "file": "philadelphia-eagles.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "23",
+      "abbreviation": "PIT",
+      "fullName": "Pittsburgh Steelers",
+      "file": "pittsburgh-steelers.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "25",
+      "abbreviation": "SF",
+      "fullName": "San Francisco 49ers",
+      "file": "san-francisco-49ers.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "26",
+      "abbreviation": "SEA",
+      "fullName": "Seattle Seahawks",
+      "file": "seattle-seahawks.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "27",
+      "abbreviation": "TB",
+      "fullName": "Tampa Bay Buccaneers",
+      "file": "tampa-bay-buccaneers.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "10",
+      "abbreviation": "TEN",
+      "fullName": "Tennessee Titans",
+      "file": "tennessee-titans.png",
+      "mimeType": "image/png"
+    },
+    {
+      "espnId": "28",
+      "abbreviation": "WSH",
+      "fullName": "Washington Commanders",
+      "file": "washington-commanders.png",
+      "mimeType": "image/png"
+    }
+  ]
+}

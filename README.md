@@ -70,14 +70,17 @@ choice is remembered in `localStorage`.
 ## Team logos
 
 Source logo PNGs (128×128 web size) live in `web/logos/`. `db/import_team_logos.js`
-loads them into `nfl.team.logo_image` / `logo_mime_type` in Postgres.
+loads them into `nfl.team.logo_image` / `logo_mime_type` in Postgres, and
+`node db/generate_logo_manifest.js` writes `web/logos/manifest.json` mapping each
+team to its PNG.
 
-The web app does not request `/logos/*.png`. After account creation (and also on
-login when the local cache is empty), it downloads logos once from
-`GET /api/team-logos` and stores them in IndexedDB as blobs. UI components render
-logos from those cached blobs, with abbreviation fallbacks when a logo is
-missing. The login rail uses cached teams when available and falls back to a
-built-in 32-team list when the teams table is empty.
+On boot the web app loads the manifest from the same origin as the app, fetches
+the logo images, and stores them in IndexedDB as blobs. If the manifest or any
+images are unavailable, it falls back to `GET /api/team-logos` (the same images
+served from Postgres). UI components render logos from the cached blobs, with
+abbreviation fallbacks when a logo is missing. The login rail uses cached teams
+when available and falls back to a built-in 32-team list when the teams table is
+empty.
 
 Source: `/home/charlesr/Downloads/NFL_logos` (32 transparent 512×512 PNGs).
 To regenerate the 128×128 web copies:
