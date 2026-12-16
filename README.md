@@ -36,12 +36,14 @@ Signup link to add a new user.
   uniqueness re-check then runs first and reverts the new account to the login
   screen if the phone or display name is already in use.
 - **`/picks`** — a horizontal week strip with the current week auto-selected,
-  and the selected week's games listed vertically below it. Each matchup shows
-  both teams' abbreviations, logos, and win/loss records. Selecting a game
-  expands the three-pick form (spread, total, moneyline) directly under that
-  game row; saved or queued picks for the game appear inline in the dropdown.
-  Wagers are chosen in $5 increments. Requires a cached user. The signed-in
-  user's current balance is shown at the top.
+  and the selected week's games listed vertically below it. Week chips are
+  season-aware (`Pre N`, `Week N`, `Playoffs N`); the default week is the one
+  after the latest completed week, so it advances through the playoffs. Each
+  matchup shows both teams' abbreviations, logos, and win/loss records.
+  Selecting a game expands the three-pick form (spread, total, moneyline)
+  directly under that game row; saved or queued picks for the game appear
+  inline in the dropdown. Wagers are chosen in $5 increments. Requires a cached
+  user. The signed-in user's current balance is shown at the top.
 - **`/leaderboard`** — KPI cards and top-three highlights per week and overall.
   Viewable from cached data; the login banner has no navigation links. The
   signed-in user's current balance is shown at the top, and the signed-in user

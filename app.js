@@ -120,7 +120,6 @@ let idleLogoutInFlight = false;
 let queuedPicksByGame = new Map();
 let flushInFlight = null;
 let queuedFlushRetryTimer = null;
-let weekPinnedByUser = false;
 
 function setStatus(message, isError = false) {
   const node = $('status');
@@ -805,6 +804,7 @@ function allGames(cache) {
     .sort(
       (a, b) =>
         b.seasonYear - a.seasonYear ||
+        b.seasonTypeCode - a.seasonTypeCode ||
         b.week - a.week ||
         String(a.kickoffAt || '').localeCompare(String(b.kickoffAt || '')) ||
         String(a.shortName).localeCompare(String(b.shortName))
@@ -812,7 +812,7 @@ function allGames(cache) {
 }
 
 function weekKey(game) {
-  return `${game.seasonYear}:${game.week}`;
+  return weekKeyFromGame(game);
 }
 
 function weekGroups(games) {
@@ -820,29 +820,59 @@ function weekGroups(games) {
   for (const game of games) {
     const key = weekKey(game);
     if (!groups.has(key)) {
-      groups.set(key, { key, seasonYear: game.seasonYear, week: game.week, games: [] });
+      groups.set(key, {
+        key,
+        seasonYear: game.seasonYear,
+        seasonTypeCode: game.seasonTypeCode,
+        week: game.week,
+        games: [],
+      });
     }
     groups.get(key).games.push(game);
   }
   return [...groups.values()].sort(
-    (a, b) => a.seasonYear - b.seasonYear || a.week - b.week
+    (a, b) =>
+      a.seasonYear - b.seasonYear ||
+      a.seasonTypeCode - b.seasonTypeCode ||
+      a.week - b.week
   );
+}
+
+function weekChipLabel(group) {
+  const type = Number(group.seasonTypeCode) || 2;
+  if (type === 1) return `Pre ${label(group.week)}`;
+  if (type === 3) return `Playoffs ${label(group.week)}`;
+  return `Week ${label(group.week)}`;
+}
+
+const WEEK_POST_GAME_MS = 6 * 60 * 60 * 1000;
+
+function weekFinalGame(group) {
+  return group.games.reduce((latest, game) => {
+    const time = Date.parse(game.kickoffAt);
+    if (!Number.isFinite(time)) return latest;
+    if (!latest || time > latest.time) return { game, time };
+    return latest;
+  }, null);
+}
+
+function weekIsOver(group, now = Date.now()) {
+  const final = weekFinalGame(group);
+  if (!final) return true;
+  if (final.game.completed) return true;
+  const status = `${final.game.statusName || ''} ${final.game.statusDescription || ''}`;
+  if (/postpon|cancel|suspend/i.test(status)) return true;
+  return now - final.time > WEEK_POST_GAME_MS;
 }
 
 function currentWeekKey(groups) {
   if (!groups.length) return '';
   const now = Date.now();
-  const containing = groups.find((group) => {
-    const times = group.games
-      .map((game) => Date.parse(game.kickoffAt))
-      .filter((value) => Number.isFinite(value));
-    if (!times.length) return false;
-    return now >= Math.min(...times) - 12 * 60 * 60 * 1000 && now <= Math.max(...times) + 36 * 60 * 60 * 1000;
+  let lastOverIndex = -1;
+  groups.forEach((group, index) => {
+    if (weekIsOver(group, now)) lastOverIndex = index;
   });
-  if (containing) return containing.key;
-  const upcoming = groups.find((group) => group.games.some((game) => !game.completed));
-  if (upcoming) return upcoming.key;
-  return groups[groups.length - 1].key;
+  return (groups[lastOverIndex + 1] || groups[groups.length - 1]).key;
 }
 
 function gameScoreText(game, teamMap) {
@@ -888,7 +918,7 @@ function renderGameBrowser(cache, games) {
   const strip = node('div', 'week-strip');
   strip.setAttribute('aria-label', 'Weeks');
   for (const group of groups) {
-    const button = node('button', `week-chip${group.key === activeKey ? ' selected' : ''}`, `Week ${label(group.week)}`);
+    const button = node('button', `week-chip${group.key === activeKey ? ' selected' : ''}`, weekChipLabel(group));
     button.type = 'button';
     button.dataset.action = 'select-week';
     button.dataset.weekKey = group.key;
@@ -1062,26 +1092,10 @@ function renderGameArea(cache) {
   const selectedGame = games.find((g) => String(g.espnId) === selectedGameId) || null;
   if (selectedGame) selectedWeekKey = weekKey(selectedGame);
 
-  if (!weekPinnedByUser && !selectedGame) {
-    const preferred = currentWeekKey(groups);
-    if (preferred) selectedWeekKey = preferred;
-  }
-
-  if (!groups.some((group) => group.key === selectedWeekKey)) {
+  if (!selectedWeekKey || !groups.some((group) => group.key === selectedWeekKey)) {
     selectedWeekKey = currentWeekKey(groups);
   }
-  let activeGroup = groups.find((group) => group.key === selectedWeekKey) || groups[groups.length - 1];
-
-  // If a stale/completed week was left selected (common after login cache render),
-  // auto-advance to the actual current week unless the user manually picked a week.
-  if (!weekPinnedByUser && !selectedGame) {
-    const preferred = currentWeekKey(groups);
-    const preferredGroup = groups.find((group) => group.key === preferred);
-    const activeHasOpenGames = activeGroup.games.some((g) => !g.completed);
-    if (preferredGroup && preferredGroup.key !== activeGroup.key && !activeHasOpenGames) {
-      activeGroup = preferredGroup;
-    }
-  }
+  const activeGroup = groups.find((group) => group.key === selectedWeekKey) || groups[groups.length - 1];
   selectedWeekKey = activeGroup.key;
 
   if (selectedGame && weekKey(selectedGame) !== activeGroup.key) {
@@ -1808,7 +1822,8 @@ async function beginSession(user, options = {}) {
   lastLoginIdentifier = user.phoneNumber || user.displayName || lastLoginIdentifier;
   rememberLoginIdentifier(lastLoginIdentifier);
   lastActivityAt = Date.now();
-  weekPinnedByUser = false;
+  selectedWeekKey = '';
+  selectedGameId = '';
   await loadCache();
   navigate('/picks');
   run.task('account', 'session', 'Start your session', 'done');
@@ -2403,7 +2418,6 @@ async function logOut(message = 'Logged out. Cached picks and standings stay in 
     currentUserId = null;
     selectedGameId = '';
     selectedWeekKey = '';
-    weekPinnedByUser = false;
     await loadCache();
     navigate('/login');
     setStatus(finalMessage);
@@ -2508,7 +2522,6 @@ document.addEventListener('click', async (event) => {
           });
       }
     }
-    weekPinnedByUser = true;
     selectedWeekKey = nextWeekKey;
     selectedGameId = '';
     renderGameArea(currentCache);
