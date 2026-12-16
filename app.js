@@ -898,6 +898,20 @@ function centerActiveWeekChip() {
   strip.scrollLeft = Math.max(0, left);
 }
 
+function renderWeekStrip(groups, activeKey) {
+  const strip = node('div', 'week-strip');
+  strip.setAttribute('aria-label', 'Weeks');
+  for (const group of groups) {
+    const button = node('button', `week-chip${group.key === activeKey ? ' selected' : ''}`, weekChipLabel(group));
+    button.type = 'button';
+    button.dataset.action = 'select-week';
+    button.dataset.weekKey = group.key;
+    button.setAttribute('aria-pressed', String(group.key === activeKey));
+    strip.append(button);
+  }
+  return strip;
+}
+
 function renderGameBrowser(cache, games) {
   const container = $('gameBrowser');
   if (!container) return;
@@ -917,17 +931,7 @@ function renderGameBrowser(cache, games) {
   container.replaceChildren();
   container.dataset.weekKey = activeKey;
 
-  const strip = node('div', 'week-strip');
-  strip.setAttribute('aria-label', 'Weeks');
-  for (const group of groups) {
-    const button = node('button', `week-chip${group.key === activeKey ? ' selected' : ''}`, weekChipLabel(group));
-    button.type = 'button';
-    button.dataset.action = 'select-week';
-    button.dataset.weekKey = group.key;
-    button.setAttribute('aria-pressed', String(group.key === activeKey));
-    strip.append(button);
-  }
-  container.append(strip);
+  container.append(renderWeekStrip(groups, activeKey));
   requestAnimationFrame(centerActiveWeekChip);
 
   const list = node('div', 'week-game-list');
@@ -1128,57 +1132,7 @@ function renderGameArea(cache) {
   });
 }
 
-function renderKpis(board) {
-  const container = node('div', 'kpi-grid');
-  const overall = board
-    .filter((row) => row.scope === 'all_time')
-    .sort((a, b) => (Number(b.currentBalance) || 0) - (Number(a.currentBalance) || 0) || (Number(b.profit) || 0) - (Number(a.profit) || 0))[0];
-  const weeks = [...new Set(board.filter((row) => row.scope === 'week' && row.week > 0).map((row) => row.week))]
-    .sort((a, b) => a - b);
-  const latestWeek = weeks.length ? weeks[weeks.length - 1] : 0;
-  const weekLeader = board
-    .filter((row) => row.scope === 'week' && row.week === latestWeek)
-    .sort((a, b) => b.profit - a.profit)[0];
-  const settled = board
-    .filter((row) => row.scope === 'all_time')
-    .reduce((sum, row) => sum + row.settledPicks, 0);
-  const userCount = board.filter((row) => row.scope === 'all_time').length;
-
-  const cards = [
-    {
-      label: 'Overall leader',
-      value: overall ? overall.displayName : '—',
-      sub: overall ? `${balanceMoney(overall.currentBalance)} balance` : 'No settled picks',
-      subClass: overall ? profitClass((Number(overall.currentBalance) || 0) - (Number(overall.startingBalance) || 100000)) : '',
-    },
-    {
-      label: latestWeek ? `Week ${latestWeek} leader` : 'Weekly leader',
-      value: weekLeader ? weekLeader.displayName : '—',
-      sub: weekLeader ? `${signedMoney(weekLeader.profit)} profit` : 'No weekly data',
-      subClass: weekLeader ? profitClass(weekLeader.profit) : '',
-    },
-    {
-      label: 'Average bet',
-      value: overall ? money(overall.avgBetSize) : '—',
-      sub: 'Overall leader, per settled pick',
-    },
-    {
-      label: 'Settled picks',
-      value: settled ? String(settled) : '—',
-      sub: `${userCount} users tracked`,
-    },
-  ];
-
-  for (const item of cards) {
-    const card = node('div', 'kpi');
-    const sub = node('div', `kpi-sub ${item.subClass}`.trim(), item.sub);
-    card.append(node('div', 'kpi-label', item.label), node('div', 'kpi-value', item.value), sub);
-    container.append(card);
-  }
-  return container;
-}
-
-function withCurrentUser(rows, cache, scope, week) {
+function withCurrentUser(rows, cache, scope, weekContext = null) {
   const out = rows.slice(0, 3);
   const current = cache?.user;
   if (!current) return out;
@@ -1186,73 +1140,52 @@ function withCurrentUser(rows, cache, scope, week) {
   if (hasCurrent) return out;
   const currentRow = (cache.board || []).find((row) => {
     if (Number(row.userId) !== Number(current.id) || row.scope !== scope) return false;
-    if (scope === 'week') return Number(row.week) === Number(week);
-    return true;
+    if (scope !== 'week') return true;
+    if (!weekContext) return false;
+    return (
+      Number(row.week) === Number(weekContext.week) &&
+      Number(row.seasonYear) === Number(weekContext.seasonYear) &&
+      Number(row.seasonTypeCode) === Number(weekContext.seasonTypeCode)
+    );
   });
   if (currentRow) out.push(currentRow);
   return out;
 }
 
-function renderHighlights(cache) {
-  const board = cache.board || [];
-  const container = node('div', 'highlight-grid');
-  const weeks = [...new Set(board.filter((row) => row.scope === 'week' && row.week > 0).map((row) => row.week))]
-    .sort((a, b) => a - b);
+function leaderboardCells(row, cache, overall) {
+  const isCurrent = cache?.user && Number(row.userId) === Number(cache.user.id);
+  const name = isCurrent ? `${row.displayName} (You)` : row.displayName;
+  return [
+    isCurrent ? cell(name, 'current-user-row') : name,
+    record(row),
+    money(row.avgBetSize),
+    overall
+      ? cell(balanceMoney(row.currentBalance), (Number(row.currentBalance) || 0) >= (Number(row.startingBalance) || 100000) ? 'positive' : 'negative')
+      : cell(signedMoney(row.profit), profitClass(row.profit)),
+  ];
+}
 
-  const groups = weeks.map((week) => ({
-    title: `Week ${week}`,
-    scope: 'week',
-    week,
-    rows: withCurrentUser(
-      board
-        .filter((row) => row.scope === 'week' && row.week === week)
-        .sort((a, b) => b.profit - a.profit),
-      cache,
-      'week',
-      week
-    ),
-  }));
-
-  groups.push({
-    title: 'Overall',
-    scope: 'all_time',
-    week: null,
-    rows: withCurrentUser(
-      board
-        .filter((row) => row.scope === 'all_time')
-        .sort((a, b) => (Number(b.currentBalance) || 0) - (Number(a.currentBalance) || 0) || (Number(b.profit) || 0) - (Number(a.profit) || 0)),
-      cache,
-      'all_time',
-      null
-    ),
-  });
-
-  for (const group of groups) {
-    if (!group.rows.length) continue;
-    const card = node('div', 'highlight-card');
-    card.append(node('h3', '', group.title));
-    const overall = group.scope === 'all_time';
-    card.append(
-      makeTable(
-        overall ? ['User', 'Wins–Losses', 'Avg Bet', 'Balance'] : ['User', 'Wins–Losses', 'Avg Bet', 'Profit'],
-        group.rows.map((row) => {
-          const isCurrent = cache?.user && Number(row.userId) === Number(cache.user.id);
-          const name = isCurrent ? `${row.displayName} (You)` : row.displayName;
-          return [
-            isCurrent ? cell(name, 'current-user-row') : name,
-            record(row),
-            money(row.avgBetSize),
-            overall
-              ? cell(balanceMoney(row.currentBalance), (Number(row.currentBalance) || 0) >= (Number(row.startingBalance) || 100000) ? 'positive' : 'negative')
-              : cell(signedMoney(row.profit), profitClass(row.profit)),
-          ];
-        })
-      )
-    );
-    container.append(card);
+function renderOverallStandings(cache) {
+  const rows = withCurrentUser(
+    (cache.board || [])
+      .filter((row) => row.scope === 'all_time')
+      .sort((a, b) => (Number(b.currentBalance) || 0) - (Number(a.currentBalance) || 0) || (Number(b.profit) || 0) - (Number(a.profit) || 0)),
+    cache,
+    'all_time'
+  );
+  const card = node('div', 'highlight-card');
+  card.append(node('h3', '', 'Overall'));
+  if (!rows.length) {
+    card.append(emptyMessage('No standings cached yet.'));
+    return card;
   }
-  if (!container.childElementCount) container.append(emptyMessage('No standings cached yet.'));
-  return container;
+  card.append(
+    makeTable(
+      ['User', 'Wins–Losses', 'Avg Bet', 'Balance'],
+      rows.map((row) => leaderboardCells(row, cache, true))
+    )
+  );
+  return card;
 }
 
 function renderLeaderboard(cache) {
@@ -1264,14 +1197,46 @@ function renderLeaderboard(cache) {
     : 'Cached standings. Sign in to refresh them.';
   heading.append(node('p', '', message));
   page.append(heading);
-  page.append(renderKpis(cache.board));
 
-  const highlights = node('div', 'panel');
-  const head = node('div', 'panel-head');
-  head.append(node('h2', '', 'Highlights'));
-  head.append(node('span', 'hint', 'Top three per week and overall'));
-  highlights.append(head, renderHighlights(cache));
-  page.append(highlights);
+  const games = allGames(cache);
+  const groups = weekGroups(games);
+  if (groups.length) {
+    if (!selectedWeekKey || !groups.some((group) => group.key === selectedWeekKey)) {
+      selectedWeekKey = currentWeekKey(groups);
+    }
+    const activeGroup = groups.find((group) => group.key === selectedWeekKey) || groups[groups.length - 1];
+    selectedWeekKey = activeGroup.key;
+
+    const weekPanel = node('div', 'panel leaderboard-week');
+    weekPanel.append(renderWeekStrip(groups, activeGroup.key));
+    requestAnimationFrame(centerActiveWeekChip);
+
+    const weekRows = (cache.board || [])
+      .filter(
+        (row) =>
+          row.scope === 'week' &&
+          Number(row.seasonYear) === Number(activeGroup.seasonYear) &&
+          Number(row.seasonTypeCode) === Number(activeGroup.seasonTypeCode) &&
+          Number(row.week) === Number(activeGroup.week)
+      )
+      .sort((a, b) => b.profit - a.profit);
+    const shown = withCurrentUser(weekRows, cache, 'week', activeGroup);
+    if (shown.length) {
+      weekPanel.append(
+        makeTable(
+          ['User', 'Wins–Losses', 'Avg Bet', 'Profit'],
+          shown.map((row) => leaderboardCells(row, cache, false))
+        )
+      );
+    } else {
+      weekPanel.append(emptyMessage('No standings for this week yet.'));
+    }
+    page.append(weekPanel);
+  }
+
+  const overall = node('div', 'panel');
+  overall.append(renderOverallStandings(cache));
+  page.append(overall);
 
   return page;
 }
@@ -2497,6 +2462,11 @@ document.addEventListener('click', async (event) => {
     await signIn($('loginInput') ? $('loginInput').value.trim() : lastLoginIdentifier, true);
   } else if (action === 'select-week') {
     const nextWeekKey = button.dataset.weekKey || '';
+    if (routePathFromLocation() === '/leaderboard') {
+      if (nextWeekKey) selectedWeekKey = nextWeekKey;
+      await renderRoute();
+      return;
+    }
     if (nextWeekKey && nextWeekKey !== selectedWeekKey) {
       const pendingCount = currentCache?.user ? queuedCountForUser(currentCache.user.id) : 0;
       if (pendingCount > 0) {

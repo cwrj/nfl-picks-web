@@ -44,10 +44,12 @@ Signup link to add a new user.
   directly under that game row; saved or queued picks for the game appear
   inline in the dropdown. Wagers are chosen in $5 increments. Requires a cached
   user. The signed-in user's current balance is shown at the top.
-- **`/leaderboard`** — KPI cards and top-three highlights per week and overall.
-  Requires a signed-in user (same idle timeout as `/picks`). The signed-in
-  user's current balance is shown at the top, and the signed-in user is always
-  listed in the Overall highlight and in each week where they have a row.
+- **`/leaderboard`** — the same season-aware week selector as `/picks`, a
+  weekly standings table for the selected week (top three plus you), and the
+  Overall standings table. Requires a signed-in user (same idle timeout as
+  `/picks`). The signed-in user's current balance is shown at the top, and the
+  signed-in user is always listed in the Overall table and in the selected week
+  when they have a row.
 - An **Odds Calculator** button sits to the right of the Leaderboard link in the
   header on the Picks and Leaderboard pages; it opens a dismissible dialog with
   the odds and payout calculator.

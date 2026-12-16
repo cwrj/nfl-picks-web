@@ -289,8 +289,6 @@ td.negative { color: var(--negative); font-weight: 700; }
 
 #fullBoard th:nth-child(n+5),
 #fullBoard td:nth-child(n+5),
-#highlights th:nth-child(n+3),
-#highlights td:nth-child(n+3) { text-align: right; }
 
 .scope-chip {
   display: inline-block;
@@ -613,15 +611,8 @@ body.modal-open { overflow: hidden; }
 
 /* Leaderboard page */
 
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
-.kpi { padding: 0.85rem 1rem; background: var(--card); border: 1px solid var(--rule); border-left: 4px solid var(--blue); border-radius: 4px; min-width: 0; }
-.kpi-label { color: var(--muted); font-size: 0.75rem; }
-.kpi-value { margin-top: 0.2rem; font: 700 1.15rem/1.15 var(--display); overflow-wrap: anywhere; }
-.kpi-sub { margin-top: 0.2rem; font-size: 0.74rem; color: var(--muted); }
-.kpi-sub.positive { color: var(--positive); }
-.kpi-sub.negative { color: var(--negative); }
-
-.highlight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+.leaderboard-week { margin-bottom: 1rem; }
+.leaderboard-week .week-strip { margin-bottom: 0.75rem; }
 .highlight-card { min-width: 0; }
 .highlight-card h3 { margin: 0 0 0.45rem; font: 700 0.92rem/1.2 var(--display); color: var(--blue); }
 .highlight-card .table-wrap { margin: 0 -0.2rem; padding: 0 0.2rem; }
@@ -643,7 +634,6 @@ body.modal-open { overflow: hidden; }
   .user-chip { width: 100%; }
   .header-actions .btn { flex: 1 1 0; }
   .page-heading h1 { font-size: 1.45rem; }
-  .highlight-grid { grid-template-columns: 1fr; }
   .odds-calc { grid-template-columns: 1fr; }
   .odds-calc-results { grid-template-columns: 1fr; }
 }
@@ -667,7 +657,6 @@ body.modal-open { overflow: hidden; }
   .logo-rail .team-logo--rail { width: 40px; height: 40px; }
   .logo-rail .logo-fallback--rail { width: 40px; height: 40px; }
   th, td { padding: 0.45rem 0.5rem; }
-  .kpi-grid { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 420px) {
@@ -675,7 +664,6 @@ body.modal-open { overflow: hidden; }
   .page { padding: 0.7rem 0.8rem 2rem; }
   .status { padding-left: 0.8rem; padding-right: 0.8rem; }
   .task-panel { margin: 0.55rem 0.8rem 0; }
-  .kpi-grid { grid-template-columns: 1fr; }
   .week-chip { padding-inline: 0.75rem; }
   .brand-copy small { display: none; }
 }
