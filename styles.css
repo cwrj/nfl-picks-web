@@ -156,6 +156,28 @@ button.nav-link { border: 0; background: transparent; font-family: inherit; curs
   list-style: none;
   user-select: none;
 }
+.task-summary::before {
+  content: '';
+  align-self: center;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.task-panel[data-state="running"] .task-summary::before {
+  background: var(--blue);
+  animation: task-pulse 1.2s ease-in-out infinite;
+}
+.task-panel[data-state="idle"] .task-summary::before { background: var(--positive); }
+.task-panel[data-state="error"] .task-summary::before { background: var(--negative); }
+.task-panel[data-state="running"] .task-summary-text { color: var(--ink); }
+.task-panel[data-state="error"] .task-summary-text { color: var(--negative); }
+
+@keyframes task-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
 .task-summary::-webkit-details-marker { display: none; }
 .task-summary-main {
   display: flex;

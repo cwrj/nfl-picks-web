@@ -67,7 +67,9 @@ Below the header on every page, a collapsible Activity panel shows what the app
 is currently doing. Steps are grouped by goal (account, picks, scores, pending
 uploads, logos) and only the running step is bold; completed steps get a check
 mark. Starting a new operation resets the panel, and the expanded/collapsed
-choice is remembered in `localStorage`.
+choice is remembered in `localStorage`. The summary reads `Processing · …` while
+work is running and ends with `Idle · …` once it settles; the status dot is blue
+and pulsing while running, green when idle, and red when something failed.
 
 ## Team logos
 

@@ -170,22 +170,24 @@ function renderTaskRun() {
 
   const run = activeTaskRun;
   if (!run) {
+    if (panel) panel.dataset.state = 'idle';
     titleNode.textContent = 'Activity';
-    summaryNode.textContent = 'Nothing in progress';
+    summaryNode.textContent = 'Idle · Nothing in progress';
     bodyNode.replaceChildren(emptyMessage('App activity will appear here.'));
     return;
   }
 
   const tasks = run.groups.flatMap((group) => group.tasks);
-  const done = tasks.filter((task) => task.state === 'done').length;
   const failed = tasks.find((task) => task.state === 'error');
   const active = [...tasks].reverse().find((task) => task.state === 'active');
+  const idle = !active && !failed && run.finished;
+  if (panel) panel.dataset.state = active || !run.finished ? 'running' : failed ? 'error' : 'idle';
 
   titleNode.textContent = run.title;
-  if (active) summaryNode.textContent = `${done}/${tasks.length} · ${active.label}`;
-  else if (run.finished) summaryNode.textContent = run.summary || `${done}/${tasks.length} steps`;
-  else if (failed) summaryNode.textContent = `Failed: ${failed.label}`;
-  else summaryNode.textContent = `${done}/${tasks.length} steps`;
+  if (active) summaryNode.textContent = `Processing · ${active.label}`;
+  else if (failed) summaryNode.textContent = `Needs attention · ${failed.label}`;
+  else if (idle) summaryNode.textContent = `Idle · ${run.summary || 'All processing finished'}`;
+  else summaryNode.textContent = 'Processing · Finishing up';
 
   bodyNode.replaceChildren();
   for (const group of run.groups) {
@@ -2283,6 +2285,7 @@ async function savePicks() {
     setStatus(`Saved picks locally for ${game.shortName || game.name}. ${queuedCount} pending game${queuedCount === 1 ? '' : 's'} will upload on timeout, week change, refresh, or when the week is fully picked.`);
 
     void maybeFlushCompletedWeek(game, run);
+    run.finish('Picks saved locally.');
   } catch (error) {
     run.failActive(error.message);
     run.fail(error.message);
