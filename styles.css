@@ -631,7 +631,7 @@ body.modal-open { overflow: hidden; }
   .header-actions { width: 100%; align-items: stretch; }
   .nav { width: 100%; }
   .nav-link { flex: 1 1 0; justify-content: center; }
-  .user-chip { width: 100%; }
+  .user-chip { display: none; }
   .header-actions .btn { flex: 1 1 0; }
   .page-heading h1 { font-size: 1.45rem; }
   .odds-calc { grid-template-columns: 1fr; }
