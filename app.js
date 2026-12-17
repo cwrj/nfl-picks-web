@@ -675,6 +675,128 @@ function headerButton(action, text, className = 'btn') {
   return button;
 }
 
+function userInitial(user) {
+  const name = String(user?.displayName || '').trim();
+  return (name ? name[0] : '?').toUpperCase();
+}
+
+function renderUserMenu(cache) {
+  const user = cache.user;
+  const wrap = node('div', 'user-menu-wrap');
+  const button = headerButton('toggle-user-menu', userInitial(user), 'btn user-avatar');
+  button.setAttribute('aria-haspopup', 'true');
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-controls', 'userMenu');
+  button.setAttribute('aria-label', 'Account menu');
+
+  const menu = node('div', 'user-menu');
+  menu.id = 'userMenu';
+  menu.hidden = true;
+  menu.setAttribute('role', 'dialog');
+  menu.setAttribute('aria-label', 'Account settings');
+
+  const buildFieldForm = (formName, fieldLabel, inputId, inputType, inputValue, buttonLabel, messageId) => {
+    const form = node('form', 'user-menu-form');
+    form.dataset.form = formName;
+    const field = node('label', 'user-menu-field');
+    field.append(node('span', '', fieldLabel));
+    const input = node('input');
+    input.id = inputId;
+    input.type = inputType;
+    input.autocomplete = inputType === 'tel' ? 'tel' : 'name';
+    input.value = inputValue || '';
+    field.append(input);
+    const actions = node('div', 'user-menu-actions');
+    const save = node('button', 'btn primary', buttonLabel);
+    save.type = 'submit';
+    actions.append(save);
+    const message = node('p', 'user-menu-message');
+    message.id = messageId;
+    form.append(field, actions, message);
+    return form;
+  };
+
+  const nameForm = buildFieldForm('profile-name', 'Display name', 'profileNameInput', 'text', user.displayName, 'Save name', 'profileNameMessage');
+  const phoneForm = buildFieldForm('profile-phone', 'Phone number', 'profilePhoneInput', 'tel', formatPhone(user.phoneNumber), 'Save phone', 'profilePhoneMessage');
+
+  const smsLabel = node('label', 'user-menu-check');
+  const smsInput = node('input');
+  smsInput.type = 'checkbox';
+  smsInput.id = 'smsReminderInput';
+  smsInput.checked = Boolean(user.smsReminders);
+  const smsCopy = node('span', 'user-menu-check-text', "Text me a reminder to make my picks 24 hours before the week's first game if I haven't made picks yet ");
+  smsCopy.append(node('span', 'beta-tag', '(beta)'));
+  smsLabel.append(smsInput, smsCopy);
+  const smsMessage = node('p', 'user-menu-message');
+  smsMessage.id = 'smsReminderMessage';
+
+  menu.append(nameForm, phoneForm, smsLabel, smsMessage);
+  wrap.append(button, menu);
+  return wrap;
+}
+
+function closeUserMenu(restoreFocus = false) {
+  const menu = $('userMenu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  const button = document.querySelector('button[data-action="toggle-user-menu"]');
+  if (button) {
+    button.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) button.focus({ preventScroll: true });
+  }
+}
+
+function refreshHeaderUser(user) {
+  const avatar = document.querySelector('button[data-action="toggle-user-menu"]');
+  if (avatar) avatar.textContent = userInitial(user);
+  const chip = document.querySelector('.user-chip');
+  if (chip) chip.textContent = formatPhone(user.phoneNumber) || user.displayName || '';
+}
+
+async function patchCurrentUser(fields) {
+  const cache = currentCache || await loadCache();
+  const user = cache.user;
+  if (!user) throw new Error('Sign in first.');
+  const updated = await fetchJsonWithWake(
+    apiUrl(`/api/users/${encodeURIComponent(user.id)}`),
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fields),
+    },
+    { retries: 3, delayMs: 1500, timeoutMs: 15000, label: 'Saving profile' }
+  );
+  await window.NFL_IDB.setCurrentUser(updated);
+  await window.NFL_IDB.applyChanges({ changes: [{ store: 'users', row: updated }] });
+  lastLoginIdentifier = updated.displayName || updated.phoneNumber || lastLoginIdentifier;
+  rememberLoginIdentifier(lastLoginIdentifier);
+  await loadCache();
+  refreshHeaderUser(updated);
+  return updated;
+}
+
+async function saveProfileField(field, value, messageId, pendingText) {
+  const message = $(messageId);
+  if (message) {
+    message.textContent = pendingText || 'Saving…';
+    message.className = 'user-menu-message';
+  }
+  try {
+    const updated = await patchCurrentUser({ [field]: value });
+    if (message) {
+      message.textContent = 'Saved.';
+      message.className = 'user-menu-message success';
+    }
+    if (field === 'displayName' && $('profileNameInput')) $('profileNameInput').value = updated.displayName || '';
+    if (field === 'phoneNumber' && $('profilePhoneInput')) $('profilePhoneInput').value = formatPhone(updated.phoneNumber);
+  } catch (error) {
+    if (message) {
+      message.textContent = error.message;
+      message.className = 'user-menu-message error';
+    }
+  }
+}
+
 function renderHeader(cache, path) {
   const bar = $('topbar');
   bar.replaceChildren();
@@ -705,6 +827,7 @@ function renderHeader(cache, path) {
     actions.append(node('span', 'user-chip', formatPhone(cache.user.phoneNumber) || cache.user.displayName || ''));
     actions.append(headerButton('refresh', 'Refresh', 'btn subtle'));
     actions.append(headerButton('logout', 'Log out', 'btn quiet'));
+    actions.append(renderUserMenu(cache));
   }
   bar.append(actions);
 }
@@ -2442,6 +2565,9 @@ function installIdleActivityListeners() {
 }
 
 document.addEventListener('click', async (event) => {
+  const openUserMenu = document.querySelector('.user-menu:not([hidden])');
+  if (openUserMenu && !event.target.closest('.user-menu-wrap')) closeUserMenu();
+
   const link = event.target.closest('a[data-route]');
   if (link) {
     event.preventDefault();
@@ -2461,6 +2587,16 @@ document.addEventListener('click', async (event) => {
   if (!button) return;
   const action = button.dataset.action;
 
+  if (action === 'toggle-user-menu') {
+    const menu = $('userMenu');
+    if (menu) {
+      const open = menu.hidden;
+      menu.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      if (open) menu.querySelector('input')?.focus();
+    }
+    return;
+  }
   if (action === 'calculator') {
     openCalculator(button);
     return;
@@ -2524,6 +2660,11 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && $('userMenu') && !$('userMenu').hidden) {
+    event.preventDefault();
+    closeUserMenu(true);
+    return;
+  }
   if (event.key === 'Escape' && calculatorDialog && !calculatorDialog.hidden) {
     event.preventDefault();
     closeCalculator();
@@ -2535,9 +2676,41 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('submit', async (event) => {
-  if (event.target.id !== 'signupForm') return;
-  event.preventDefault();
-  await signUp();
+  if (event.target.id === 'signupForm') {
+    event.preventDefault();
+    await signUp();
+    return;
+  }
+  if (event.target.dataset.form === 'profile-name') {
+    event.preventDefault();
+    await saveProfileField('displayName', $('profileNameInput')?.value || '', 'profileNameMessage', 'Saving name…');
+  } else if (event.target.dataset.form === 'profile-phone') {
+    event.preventDefault();
+    await saveProfileField('phoneNumber', $('profilePhoneInput')?.value || '', 'profilePhoneMessage', 'Saving phone…');
+  }
+});
+
+document.addEventListener('change', async (event) => {
+  if (event.target.id !== 'smsReminderInput') return;
+  const input = event.target;
+  const message = $('smsReminderMessage');
+  if (message) {
+    message.textContent = 'Saving…';
+    message.className = 'user-menu-message';
+  }
+  try {
+    const updated = await patchCurrentUser({ smsReminders: input.checked });
+    if (message) {
+      message.textContent = updated.smsReminders ? 'Text reminders turned on.' : 'Text reminders turned off.';
+      message.className = 'user-menu-message success';
+    }
+  } catch (error) {
+    input.checked = !input.checked;
+    if (message) {
+      message.textContent = error.message;
+      message.className = 'user-menu-message error';
+    }
+  }
 });
 
 window.addEventListener('popstate', () => {

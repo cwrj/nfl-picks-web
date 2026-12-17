@@ -53,6 +53,10 @@ Signup link to add a new user.
 - An **Odds Calculator** button sits to the right of the Leaderboard link in the
   header on the Picks and Leaderboard pages; it opens a dismissible dialog with
   the odds and payout calculator.
+- The header avatar (first letter of the display name) opens an account menu
+  for changing the display name, changing the phone number, and opting into
+  text reminders (`beta`). The reminder preference is stored, but no messages
+  are sent yet.
 
 Highlights show `Avg Bet` immediately after `Wins–Losses`. Overall highlights show
 current balance (starting at $100,000 plus settled pick results).
@@ -125,6 +129,7 @@ The full leaderboard and the compact highlights are both queries over the same
 
 - `POST /api/login` — `{ identifier }`; matches a US phone number or display name
 - `POST /api/users` — `{ phoneNumber, displayName }`; creates a new active user
+- `PATCH /api/users/:id` — `{ displayName?, phoneNumber?, smsReminders? }`; updates an active user
 - `POST /api/users/scrub` — `{ userId }`; re-checks phone/display uniqueness and
   deletes the freshly created account on a collision
 - `GET /api/bootstrap` — full snapshot without a session user
