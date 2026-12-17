@@ -503,6 +503,8 @@ body.modal-open { overflow: hidden; }
 
 
 .game-browser {
+  padding-left: 0;
+  padding-right: 0;
   max-height: 34rem;
   overflow: hidden;
   display: flex;
@@ -525,7 +527,7 @@ body.modal-open { overflow: hidden; }
 .week-chip {
   flex: 0 0 auto;
   min-height: 2.5rem;
-  padding: 0.55rem 0.85rem;
+  padding: 0.55rem 0;
   border: 1px solid var(--rule);
   border-radius: 999px;
   background: #e7ecf2;
@@ -558,7 +560,7 @@ body.modal-open { overflow: hidden; }
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.65rem 0.7rem;
+  padding: 0.65rem 0;
   min-height: 4.5rem;
   border: 0;
   border-top: 1px solid var(--rule);
@@ -576,7 +578,7 @@ body.modal-open { overflow: hidden; }
 .game-row-result { color: var(--muted); font: 700 0.72rem/1.2 var(--display); white-space: nowrap; margin-left: auto; }
 
 .pick-dropdown {
-  padding: 0.9rem 0.9rem 1rem;
+  padding: 0.9rem 0 1rem;
   border-top: 1px solid var(--rule);
   border-left: 3px solid var(--blue);
   background: #f1f5fa;
@@ -611,7 +613,7 @@ body.modal-open { overflow: hidden; }
 
 /* Leaderboard page */
 
-.leaderboard-week { margin-bottom: 1rem; }
+.leaderboard-week { margin-bottom: 1rem; padding-left: 0; padding-right: 0; }
 .leaderboard-week .week-strip { margin-bottom: 0.75rem; }
 .highlight-card { min-width: 0; }
 .highlight-card h3 { margin: 0 0 0.45rem; font: 700 0.92rem/1.2 var(--display); color: var(--blue); }
