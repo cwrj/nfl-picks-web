@@ -96,12 +96,23 @@ function readStoredLoginIdentifier() {
 
 function rememberLoginIdentifier(value) {
   const identifier = String(value || '').trim();
-  if (!identifier) return;
   try {
-    localStorage.setItem(LAST_LOGIN_KEY, identifier);
+    if (identifier) localStorage.setItem(LAST_LOGIN_KEY, identifier);
+    else localStorage.removeItem(LAST_LOGIN_KEY);
   } catch (_) {
     // storage can be unavailable in private modes
   }
+}
+
+function resolveLoginIdentifier(users) {
+  if (!looksLikePhone(lastLoginIdentifier)) return lastLoginIdentifier;
+  const digits = String(lastLoginIdentifier).replace(/\D/g, '');
+  const match = (users || []).find(
+    (user) => String(user.phoneNumber || '').replace(/\D/g, '') === digits
+  );
+  lastLoginIdentifier = match ? (match.displayName || '') : '';
+  rememberLoginIdentifier(lastLoginIdentifier);
+  return lastLoginIdentifier;
 }
 
 let currentUserId = null;
@@ -710,7 +721,7 @@ function renderLogin(cache) {
   input.type = 'text';
   input.autocomplete = 'username';
   input.placeholder = '(555) 123-4567 or Ava Pickens';
-  input.value = lastLoginIdentifier;
+  input.value = resolveLoginIdentifier(cache.users);
   field.append(input);
   form.append(field);
   form.append(headerButton('login', 'Login', 'btn primary'));
@@ -1733,7 +1744,7 @@ async function signUp() {
     if (!user || !user.id) throw new Error('Signup failed: unexpected response from API.');
     run.task('account', 'create', 'Create your account', 'done', user.displayName);
     hideSignup();
-    lastLoginIdentifier = user.phoneNumber || phoneNumber;
+    lastLoginIdentifier = user.displayName || user.phoneNumber || phoneNumber;
     await beginSession(user, { verifyAccount: true, run });
   } catch (error) {
     const message = (error && error.message) || 'Signup failed';
@@ -1782,7 +1793,7 @@ async function beginSession(user, options = {}) {
   run.task('account', 'session', 'Start your session', 'active');
   await window.NFL_IDB.setCurrentUser(user);
   currentUserId = Number(user.id);
-  lastLoginIdentifier = user.phoneNumber || user.displayName || lastLoginIdentifier;
+  lastLoginIdentifier = user.displayName || user.phoneNumber || lastLoginIdentifier;
   rememberLoginIdentifier(lastLoginIdentifier);
   lastActivityAt = Date.now();
   selectedWeekKey = '';
