@@ -666,10 +666,20 @@ body.modal-open { overflow: hidden; }
   .page { padding: 0.7rem 0.8rem 2rem; }
   .status { padding-left: 0.8rem; padding-right: 0.8rem; }
   .task-panel { margin: 0.55rem 0.8rem 0; }
-  .week-chip { padding-inline: 0.75rem; }
   .brand-copy small { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Keep horizontal padding removed inside the week containers at every
+   breakpoint; later .panel/.week-chip mobile rules must not restore it. */
+#gameBrowser,
+#page .leaderboard-week,
+.week-strip .week-chip,
+#gameBrowser .game-row,
+#gameBrowser .pick-dropdown {
+  padding-left: 0;
+  padding-right: 0;
 }
