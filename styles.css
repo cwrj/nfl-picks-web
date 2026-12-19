@@ -142,6 +142,7 @@ button.nav-link { border: 0; background: transparent; font-family: inherit; curs
   width: 100%;
   min-height: 2.4rem;
   padding: 0.45rem 0.6rem;
+  font-size: 1rem;
   border: 1px solid var(--rule);
   border-radius: 4px;
   background: #fff;

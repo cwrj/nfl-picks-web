@@ -320,6 +320,15 @@ function formatPhone(value) {
   return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
 }
 
+function formatPhoneInput(value) {
+  let digits = String(value === null || value === undefined ? '' : value).replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) digits = digits.slice(1);
+  digits = digits.slice(0, 10);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
 function looksLikePhone(value) {
   return String(value === null || value === undefined ? '' : value).replace(/\D/g, '').length >= 7;
 }
@@ -704,6 +713,11 @@ function renderUserMenu(cache) {
     input.id = inputId;
     input.type = inputType;
     input.autocomplete = inputType === 'tel' ? 'tel' : 'name';
+    if (inputType === 'tel') {
+      input.inputMode = 'numeric';
+      input.pattern = '[0-9()\\-\\s]*';
+      input.placeholder = '(555) 123-4567';
+    }
     input.value = inputValue || '';
     field.append(input);
     const actions = node('div', 'user-menu-actions');
@@ -2688,6 +2702,13 @@ document.addEventListener('submit', async (event) => {
     event.preventDefault();
     await saveProfileField('phoneNumber', $('profilePhoneInput')?.value || '', 'profilePhoneMessage', 'Saving phone…');
   }
+});
+
+document.addEventListener('input', (event) => {
+  if (event.target.id !== 'profilePhoneInput') return;
+  const atEnd = event.target.selectionStart === event.target.value.length;
+  event.target.value = formatPhoneInput(event.target.value);
+  if (atEnd) event.target.setSelectionRange(event.target.value.length, event.target.value.length);
 });
 
 document.addEventListener('change', async (event) => {
