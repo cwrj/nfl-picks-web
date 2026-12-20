@@ -1666,14 +1666,28 @@ function ensureHelpDialog() {
     node(
       'p',
       '',
-      'Each NFL game has three picks. The spread is a point handicap: the favorite has to win by more than the line, or the underdog has to lose by less than it. The total is whether both teams’ combined score will be over or under a number. The moneyline is simply picking the team you think will win outright. The odds beside each choice (like -110 or +150) are prices that determine how much a winning pick pays, and they come from ESPN’s public odds feed.'
+      'Each NFL game has three picks. The spread is a point handicap: the favorite has to win by more than the line, or the underdog has to lose by less than it. The total is whether both teams’ combined score will be over or under a number. The moneyline is simply picking the team you think will win outright.'
     )
   );
   body.append(
     node(
       'p',
       '',
-      'Start with a week at the top of the picks page and work down its games, choosing a spread, total, and moneyline for each one. Save picks is final: once saved, picks are locked in and cannot be changed later. You can switch to any other week at any time, and the leaderboard shows how everyone is doing week by week and overall.'
+      'The odds beside each choice (like -110 or +150) are prices that determine how much a winning pick pays, and they come from ESPN’s public odds feed.'
+    )
+  );
+  body.append(
+    node(
+      'p',
+      '',
+      'Start with a week at the top of the picks page and work down its games, choosing a spread, total, and moneyline for each one. Save picks is final: once saved, picks are locked in and cannot be changed later.'
+    )
+  );
+  body.append(
+    node(
+      'p',
+      '',
+      'You can switch to any other week at any time, and the leaderboard shows how everyone is doing week by week and overall.'
     )
   );
 
