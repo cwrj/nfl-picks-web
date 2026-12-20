@@ -464,6 +464,55 @@ body.modal-open { overflow: hidden; }
 
 .login-page { max-width: 900px; margin: 0 auto; }
 
+.welcome-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  overflow-y: auto;
+  background: #e3b52f;
+}
+.welcome-gate-card {
+  width: min(680px, 100%);
+  display: grid;
+  justify-items: center;
+  gap: clamp(1rem, 2.5vh, 1.5rem);
+  padding: clamp(1rem, 4vw, 2rem) 0;
+  text-align: center;
+}
+.welcome-amount {
+  color: #0a4d27;
+  font: 800 clamp(3.4rem, 16vw, 9.5rem)/0.9 var(--display);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.welcome-intro {
+  margin: 0;
+  max-width: 36rem;
+  color: var(--ink);
+  font-size: clamp(1rem, 2.5vw, 1.2rem);
+  line-height: 1.45;
+}
+.welcome-claim {
+  min-height: 3.2rem;
+  padding: 0.75rem 1.75rem;
+  border-color: #06381c;
+  border-radius: 999px;
+  background: #0a4d27;
+  color: #ffe9a8;
+  font-size: 1.05rem;
+}
+.welcome-claim:hover { background: #06381c; }
+.welcome-fine {
+  margin: 0;
+  max-width: 36rem;
+  color: rgba(18, 35, 59, 0.88);
+  font-size: clamp(0.7rem, 1.8vw, 0.8rem);
+  line-height: 1.5;
+}
+
 .login-card {
   background: var(--card);
   border: 1px solid var(--rule);

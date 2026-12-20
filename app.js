@@ -85,6 +85,7 @@ const LOGO_TEAMS = [
 ];
 
 const LAST_LOGIN_KEY = 'nfl_last_login_identifier';
+const WELCOME_CLAIMED_KEY = 'nfl_welcome_claimed';
 
 function readStoredLoginIdentifier() {
   try {
@@ -846,6 +847,53 @@ function renderHeader(cache, path) {
   bar.append(actions);
 }
 
+function welcomeClaimed() {
+  try {
+    return localStorage.getItem(WELCOME_CLAIMED_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function claimWelcome() {
+  try {
+    localStorage.setItem(WELCOME_CLAIMED_KEY, '1');
+  } catch (_) {
+    // storage can be unavailable in private modes
+  }
+  const gate = $('welcomeGate');
+  if (gate) gate.remove();
+}
+
+function renderWelcomeGate() {
+  const gate = node('div', 'welcome-gate');
+  gate.id = 'welcomeGate';
+  gate.setAttribute('role', 'dialog');
+  gate.setAttribute('aria-modal', 'true');
+  gate.setAttribute('aria-labelledby', 'welcomeAmount');
+
+  const card = node('div', 'welcome-gate-card');
+  const amount = node('div', 'welcome-amount', '$100,000');
+  amount.id = 'welcomeAmount';
+  const intro = node(
+    'p',
+    'welcome-intro',
+    'NFL Picks is a season-long picks game: choose a spread, total, and moneyline for each NFL game, watch your balance move as games settle, and compare your run with everyone else on the leaderboard.'
+  );
+  const claim = node('button', 'btn welcome-claim', 'Claim my $$$$$');
+  claim.type = 'button';
+  claim.dataset.action = 'claim-welcome';
+  const fine = node(
+    'p',
+    'welcome-fine',
+    'This is for entertainment only. It is not real gambling, and no real money is wagered or paid out. The app runs on free public cloud infrastructure, so it may occasionally be slow, time out, or need a retry.'
+  );
+  card.append(amount, intro, claim, fine);
+  gate.append(card);
+  requestAnimationFrame(() => claim.focus());
+  return gate;
+}
+
 function renderLogin(cache) {
   const page = node('section', 'login-page');
   const card = node('div', 'login-card');
@@ -917,6 +965,7 @@ function renderLogin(cache) {
   const railTeams = cache.teams.length ? cache.teams : LOGO_TEAMS;
   for (const team of railTeams) rail.append(logoImg(team, 'rail'));
   page.append(rail);
+  if (!welcomeClaimed()) page.append(renderWelcomeGate());
   return page;
 }
 
@@ -2603,6 +2652,10 @@ document.addEventListener('click', async (event) => {
   if (!button) return;
   const action = button.dataset.action;
 
+  if (action === 'claim-welcome') {
+    claimWelcome();
+    return;
+  }
   if (action === 'toggle-user-menu') {
     const menu = $('userMenu');
     if (menu) {

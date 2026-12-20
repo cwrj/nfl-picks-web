@@ -57,6 +57,9 @@ Signup link to add a new user.
   for changing the display name, changing the phone number, and opting into
   text reminders (`beta`). The reminder preference is stored, but no messages
   are sent yet.
+- A first visit to `/login` shows a full-screen welcome gate with the $100,000
+  starting balance, a short app description, an entertainment-only disclaimer,
+  and a claim button. Claiming stores `nfl_welcome_claimed` in `localStorage`.
 
 Highlights show `Avg Bet` immediately after `Wins–Losses`. Overall highlights show
 current balance (starting at $100,000 plus settled pick results).
