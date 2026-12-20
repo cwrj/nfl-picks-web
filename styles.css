@@ -111,6 +111,9 @@ button.nav-link { border: 0; background: transparent; font-family: inherit; curs
 }
 
 .user-menu-wrap { position: relative; display: flex; }
+.help-btn { border-radius: 999px; }
+.help-copy { display: grid; gap: 0.85rem; margin-top: 0.35rem; }
+.help-copy p { margin: 0; line-height: 1.55; }
 .user-avatar {
   width: 2.6rem;
   min-width: 2.6rem;
@@ -790,3 +793,5 @@ body.modal-open { overflow: hidden; }
 
 /* The avatar stays a fixed circle even when header buttons flex on mobile. */
 .header-actions .user-avatar { flex: 0 0 auto; }
+
+.header-actions .help-btn { flex: 0 0 auto; border-radius: 999px; }

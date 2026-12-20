@@ -843,6 +843,7 @@ function renderHeader(cache, path) {
     actions.append(headerButton('refresh', 'Refresh', 'btn subtle'));
     actions.append(headerButton('logout', 'Log out', 'btn quiet'));
     actions.append(renderUserMenu(cache));
+    actions.append(headerButton('open-help', 'Help', 'btn help-btn'));
   }
   bar.append(actions);
 }
@@ -953,7 +954,7 @@ function renderLogin(cache) {
   signupActions.append(cancel);
   signupForm.append(signupActions);
 
-  const signupNote = node('p', 'signup-note', 'Phone number and display name must both be unique.');
+  const signupNote = node('p', 'signup-note', 'Phone number and display name must both be unique. Your phone number doesn’t need to be a real, working number unless you want to receive text notifications, and you can change it later.');
   signupNote.id = 'signupNote';
   panel.append(signupNote);
   panel.append(signupForm);
@@ -1600,6 +1601,7 @@ function ensureCalculatorDialog() {
 }
 
 function openCalculator(trigger = null) {
+  closeHelp();
   const modal = ensureCalculatorDialog();
   calculatorReturnFocus = trigger instanceof HTMLElement ? trigger : document.activeElement;
   modal.hidden = false;
@@ -1619,6 +1621,91 @@ function closeCalculator() {
     ? calculatorReturnFocus
     : document.querySelector('button[data-action="calculator"]');
   calculatorReturnFocus = null;
+  if (target && typeof target.focus === 'function') target.focus();
+}
+
+let helpDialog = null;
+let helpReturnFocus = null;
+
+function trapHelpFocus(event) {
+  if (event.key !== 'Tab' || !helpDialog) return;
+  const focusables = [...helpDialog.querySelectorAll('button, [href], input, select, textarea')]
+    .filter((element) => !element.disabled && element.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function ensureHelpDialog() {
+  if (helpDialog) return helpDialog;
+
+  const backdrop = node('div', 'modal-backdrop');
+  backdrop.hidden = true;
+
+  const dialog = node('div', 'modal help-modal');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-labelledby', 'helpTitle');
+
+  const head = node('div', 'modal-head');
+  const title = node('h2', '', 'How picks work');
+  title.id = 'helpTitle';
+  const close = headerButton('close-help', '×', 'modal-close');
+  close.setAttribute('aria-label', 'Close help');
+  head.append(title, close);
+
+  const body = node('div', 'modal-body help-copy');
+  body.append(
+    node(
+      'p',
+      '',
+      'Each NFL game has three picks. The spread is a point handicap: the favorite has to win by more than the line, or the underdog has to lose by less than it. The total is whether both teams’ combined score will be over or under a number. The moneyline is simply picking the team you think will win outright. The odds beside each choice (like -110 or +150) are prices that determine how much a winning pick pays, and they come from ESPN’s public odds feed.'
+    )
+  );
+  body.append(
+    node(
+      'p',
+      '',
+      'Start with a week at the top of the picks page and work down its games, choosing a spread, total, and moneyline for each one. Save picks is final: once saved, picks are locked in and cannot be changed later. You can switch to any other week at any time, and the leaderboard shows how everyone is doing week by week and overall.'
+    )
+  );
+
+  dialog.append(head, body);
+  dialog.addEventListener('keydown', trapHelpFocus);
+  backdrop.append(dialog);
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop) closeHelp();
+  });
+
+  document.body.append(backdrop);
+  helpDialog = backdrop;
+  return backdrop;
+}
+
+function openHelp(trigger = null) {
+  closeCalculator();
+  const modal = ensureHelpDialog();
+  helpReturnFocus = trigger instanceof HTMLElement ? trigger : document.activeElement;
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  modal.querySelector('button[data-action="close-help"]')?.focus();
+}
+
+function closeHelp() {
+  if (!helpDialog || helpDialog.hidden) return;
+  helpDialog.hidden = true;
+  document.body.classList.remove('modal-open');
+  const target = helpReturnFocus && helpReturnFocus.isConnected
+    ? helpReturnFocus
+    : document.querySelector('button[data-action="open-help"]');
+  helpReturnFocus = null;
   if (target && typeof target.focus === 'function') target.focus();
 }
 
@@ -2652,6 +2739,14 @@ document.addEventListener('click', async (event) => {
   if (!button) return;
   const action = button.dataset.action;
 
+  if (action === 'open-help') {
+    openHelp(button);
+    return;
+  }
+  if (action === 'close-help') {
+    closeHelp();
+    return;
+  }
   if (action === 'claim-welcome') {
     claimWelcome();
     return;
@@ -2732,6 +2827,11 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && $('userMenu') && !$('userMenu').hidden) {
     event.preventDefault();
     closeUserMenu(true);
+    return;
+  }
+  if (event.key === 'Escape' && helpDialog && !helpDialog.hidden) {
+    event.preventDefault();
+    closeHelp();
     return;
   }
   if (event.key === 'Escape' && calculatorDialog && !calculatorDialog.hidden) {

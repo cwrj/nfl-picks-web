@@ -57,6 +57,8 @@ Signup link to add a new user.
   for changing the display name, changing the phone number, and opting into
   text reminders (`beta`). The reminder preference is stored, but no messages
   are sent yet.
+- A rounded **Help** button beside the avatar opens a dialog explaining the
+  three pick types, where the odds come from, and the week/leaderboard flow.
 - A first visit to `/login` shows a full-screen welcome gate with the $100,000
   starting balance, a short app description, an entertainment-only disclaimer,
   and a claim button. Claiming stores `nfl_welcome_claimed` in `localStorage`.
