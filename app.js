@@ -1763,6 +1763,7 @@ async function syncNow(options = {}) {
   const meta = await window.NFL_IDB.getSyncMeta();
   const cache = await loadCache();
   const needsSnapshot =
+    Boolean(options.forceSnapshot) ||
     !meta ||
     Number(meta.schemaVersion || 1) < window.NFL_IDB.DB_VERSION ||
     (cache.games.length > 0 && cache.teams.length === 0);
@@ -1985,6 +1986,7 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
     run.task('picks', 'sync', 'Sync your picks', 'active');
     await syncNow({
       userId: user.id,
+      forceSnapshot: true,
       onStatus: (msg) => {
         if (isCurrent()) setStatus(msg);
         run.detail('picks', 'sync', msg);
@@ -2473,7 +2475,7 @@ async function refreshData() {
     run.task('scores', 'refresh', 'Refresh scores and odds', 'done');
 
     run.task('standings', 'sync', 'Sync picks and standings', 'active');
-    await syncNow();
+    await syncNow({ forceSnapshot: true });
     run.task('standings', 'sync', 'Sync picks and standings', 'done');
     await renderRoute();
 
