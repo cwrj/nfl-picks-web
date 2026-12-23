@@ -116,6 +116,21 @@ function resolveLoginIdentifier(users) {
   return lastLoginIdentifier;
 }
 
+function resetLoginTimings() {
+  window.__loginTimings = [];
+  window.__loginTimingsStartedAt = performance.now();
+}
+
+function logLoginTiming(label, extra = {}) {
+  const started = window.__loginTimingsStartedAt || performance.now();
+  if (!window.__loginTimings) window.__loginTimings = [];
+  window.__loginTimings.push({
+    label,
+    elapsedMs: Math.round(performance.now() - started),
+    ...extra,
+  });
+}
+
 let currentUserId = null;
 let lastLoginIdentifier = readStoredLoginIdentifier();
 let selectedGameId = '';
@@ -131,6 +146,7 @@ let idleLogoutInFlight = false;
 
 let queuedPicksByGame = new Map();
 let flushInFlight = null;
+let backgroundRefreshInFlight = false;
 let queuedFlushRetryTimer = null;
 
 function setStatus(message, isError = false) {
@@ -2006,6 +2022,7 @@ async function signUp() {
     setStatus('Enter a phone number and display name', true);
     return;
   }
+  resetLoginTimings();
   setStatus('Creating account…');
   const run = beginTaskRun('Creating account');
   run.group('account', 'Account');
@@ -2030,6 +2047,7 @@ async function signUp() {
       }
     );
     if (!user || !user.id) throw new Error('Signup failed: unexpected response from API.');
+    logLoginTiming('account-created');
     run.task('account', 'create', 'Create your account', 'done', user.displayName);
     hideSignup();
     lastLoginIdentifier = user.displayName || user.phoneNumber || phoneNumber;
@@ -2088,6 +2106,7 @@ async function beginSession(user, options = {}) {
   selectedGameId = '';
   await loadCache();
   navigate('/picks');
+  logLoginTiming('session-started');
   run.task('account', 'session', 'Start your session', 'done');
   setStatus(
     options.verifyAccount
@@ -2127,10 +2146,8 @@ async function beginSession(user, options = {}) {
 
 async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.displayName}`)) {
   const isCurrent = () => currentUserId === Number(user.id);
-  let hadError = false;
   run.group('picks', 'Your picks');
   run.group('pending', 'Pending picks');
-  run.group('scores', 'Scores & odds');
 
   try {
     run.task('picks', 'sync', 'Sync your picks', 'active');
@@ -2143,6 +2160,7 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
       },
     });
     run.task('picks', 'sync', 'Sync your picks', 'done');
+    logLoginTiming('snapshot-synced');
     await loadCache();
     await renderRoute();
 
@@ -2154,11 +2172,13 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
         setStatus(`Signed in as ${user.displayName}. ${pendingCount} pending pick${pendingCount === 1 ? '' : 's'} uploading in background…`);
         void flushQueuedPicks({ reason: 'boot-resume' })
           .then((result) => {
+            logLoginTiming('pending-upload-done', { uploaded: result?.uploaded || 0 });
             run.task('pending', 'upload', pendingLabel, 'done', result && result.uploaded ? `${result.uploaded} uploaded` : 'Nothing uploaded');
             if (!isCurrent()) return;
             if (result && result.uploaded > 0) setStatus(`Signed in as ${user.displayName}. Uploaded ${result.uploaded} pending picks.`);
           })
           .catch((error) => {
+            logLoginTiming('pending-upload-failed', { error: error.message });
             run.task('pending', 'upload', pendingLabel, 'error', error.message);
             if (!isCurrent()) return;
             setStatus(`Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`, true);
@@ -2166,62 +2186,13 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
           });
       } else {
         run.task('pending', 'upload', 'No pending picks', 'skipped');
-        setStatus(`Signed in as ${user.displayName}. Loading latest scores…`);
+        setStatus(`Signed in as ${user.displayName}. Refreshing scores in background…`);
       }
     }
 
-    run.task('scores', 'refresh', 'Refresh scores and odds', 'active');
-    try {
-      const refreshPayload = await refreshFromServer('current');
-      run.task('scores', 'refresh', 'Refresh scores and odds', 'done');
-      try {
-        run.task('scores', 'sync', 'Sync refreshed picks', 'active');
-        await syncNow({ userId: user.id });
-        run.task('scores', 'sync', 'Sync refreshed picks', 'done');
-        await loadCache();
-        const queued = Number(refreshPayload?.enrichmentQueued || 0);
-        if (queued > 0) {
-          run.task('scores', 'odds', 'Queue missing odds', 'done', `${queued} game${queued === 1 ? '' : 's'} in background`);
-          scheduleBackgroundSync();
-        }
-        if (isCurrent()) {
-          await renderRoute();
-          setStatus(`Signed in as ${user.displayName}. Scores refreshed.${queued ? ' Filling missing odds in background…' : ''}`);
-        }
-      } catch (e) {
-        run.task('scores', 'sync', 'Sync refreshed picks', 'error', e.message);
-        hadError = true;
-        console.warn('Post-login refresh sync failed', e);
-        if (isCurrent()) setStatus(`Signed in as ${user.displayName}. Picks synced, but score refresh sync failed.`, true);
-      }
-    } catch (refreshError) {
-      run.task('scores', 'refresh', 'Refresh scores and odds', 'error', refreshError.message);
-      hadError = true;
-      console.warn('Could not refresh from ESPN during login', refreshError);
-      if (isCurrent()) {
-        setStatus(`Signed in as ${user.displayName}. Picks synced. Could not refresh scores right now.`, true);
-      }
-    }
-
-    if (!(await window.NFL_IDB.hasTeamLogos())) {
-      run.group('logos', 'Team logos');
-      run.task('logos', 'cache', 'Cache team logos', 'active');
-      try {
-        await ensureTeamLogosCached();
-        await loadCache();
-        run.task('logos', 'cache', 'Cache team logos', 'done');
-        if (isCurrent() && routePathFromLocation() === '/picks') await renderRoute();
-      } catch (logoError) {
-        run.task('logos', 'cache', 'Cache team logos', 'error', logoError.message);
-        console.warn('Could not cache team logos after login', logoError);
-      }
-    }
-
-    run.finish(
-      hadError
-        ? `Signed in as ${user.displayName}. Some steps failed.`
-        : `Signed in as ${user.displayName}. Ready.`
-    );
+    logLoginTiming('post-login-total');
+    run.finish(`Signed in as ${user.displayName}.`);
+    if (isCurrent()) void refreshInBackground(user);
   } catch (syncError) {
     run.task('picks', 'sync', 'Sync your picks', 'error', syncError.message);
     run.finish(`Signed in as ${user.displayName}, but syncing picks failed.`);
@@ -2232,6 +2203,72 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
   }
 }
 
+async function refreshInBackground(user) {
+  if (backgroundRefreshInFlight) return;
+  backgroundRefreshInFlight = true;
+  const run = beginTaskRun('Refreshing scores');
+  run.group('scores', 'Scores & odds');
+  const isCurrent = () => currentUserId === Number(user.id);
+
+  try {
+    logLoginTiming('background-refresh-start');
+    run.task('scores', 'refresh', 'Refresh scores and odds', 'active');
+    const payload = await refreshFromServer('current');
+    const skipped = Boolean(payload?.skipped);
+    logLoginTiming('background-refresh-done', {
+      serverTimings: payload?.timings || null,
+      skipped,
+    });
+    run.task('scores', 'refresh', 'Refresh scores and odds', 'done', skipped ? 'Skipped: refreshed recently' : '');
+    if (!isCurrent()) return;
+
+    run.task('scores', 'sync', 'Sync refreshed picks', 'active');
+    await syncNow({ userId: user.id });
+    logLoginTiming('background-refresh-synced');
+    run.task('scores', 'sync', 'Sync refreshed picks', 'done');
+    await loadCache();
+    if (!isCurrent()) return;
+    await renderRoute();
+
+    const queued = skipped ? 0 : Number(payload?.enrichmentQueued || 0);
+    if (queued > 0) {
+      run.task('scores', 'odds', 'Queue missing odds', 'done', `${queued} game${queued === 1 ? '' : 's'} in background`);
+      scheduleBackgroundSync();
+    }
+
+    if (!(await window.NFL_IDB.hasTeamLogos())) {
+      run.group('logos', 'Team logos');
+      run.task('logos', 'cache', 'Cache team logos', 'active');
+      try {
+        await ensureTeamLogosCached();
+        await loadCache();
+        run.task('logos', 'cache', 'Cache team logos', 'done');
+        if (isCurrent()) await renderRoute();
+      } catch (logoError) {
+        run.task('logos', 'cache', 'Cache team logos', 'error', logoError.message);
+        console.warn('Could not cache team logos after login', logoError);
+      }
+    }
+
+    const doneMessage = skipped
+      ? 'Scores were refreshed recently.'
+      : queued
+        ? 'Scores updated; filling missing odds in background.'
+        : 'Scores are up to date.';
+    run.finish(doneMessage);
+    if (isCurrent()) setStatus(doneMessage);
+  } catch (error) {
+    run.failActive(error.message);
+    run.fail('Scores refresh failed; it will retry next time.');
+    console.warn('Background score refresh failed', error);
+    if (isCurrent()) {
+      setStatus(`Signed in as ${user.displayName}. Scores refresh failed; you can retry with Refresh.`, true);
+    }
+  } finally {
+    backgroundRefreshInFlight = false;
+  }
+}
+
 async function signIn(identifier, promptSignupOnMissing = false) {
   const value = String(identifier || '').trim();
   if (!value) {
@@ -2239,6 +2276,7 @@ async function signIn(identifier, promptSignupOnMissing = false) {
     return;
   }
   lastLoginIdentifier = value;
+  resetLoginTimings();
   setStatus('Signing in…');
   const run = beginTaskRun('Signing in');
   run.group('account', 'Account');
@@ -2263,6 +2301,7 @@ async function signIn(identifier, promptSignupOnMissing = false) {
       }
     );
     if (!user || !user.id) throw new Error('Login failed: unexpected response from API.');
+    logLoginTiming('login-api');
     run.task('account', 'find', 'Find your account', 'done', user.displayName);
     await beginSession(user, { verifyAccount: false, run });
   } catch (error) {
@@ -2556,13 +2595,13 @@ async function savePicks() {
   }
 }
 
-async function refreshFromServer(mode = 'current') {
+async function refreshFromServer(mode = 'current', options = {}) {
   const payload = await fetchJsonWithWake(
     apiUrl('/api/refresh'),
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode }),
+      body: JSON.stringify({ mode, force: options.force === true }),
     },
     { retries: 6, delayMs: 2000 }
   );
@@ -2621,7 +2660,7 @@ async function refreshData() {
 
     setStatus('Refreshing scores, odds, and standings…');
     run.task('scores', 'refresh', 'Refresh scores and odds', 'active');
-    const body = await refreshFromServer('current');
+    const body = await refreshFromServer('current', { force: true });
     run.task('scores', 'refresh', 'Refresh scores and odds', 'done');
 
     run.task('standings', 'sync', 'Sync picks and standings', 'active');
