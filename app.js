@@ -1955,7 +1955,7 @@ async function syncNow(options = {}) {
     for (let page = 0; page < 20; page += 1) {
       const qs = new URLSearchParams({ since: String(since) });
       if (userId) qs.set('userId', String(userId));
-      payload = await fetchJsonWithWake(apiUrl(`/api/sync?${qs.toString()}`), {}, {
+      payload = await fetchJsonWithWake(apiUrl(`/api/changes?${qs.toString()}`), {}, {
         retries: 8,
         delayMs: 2500,
         timeoutMs: 20000,
@@ -2664,7 +2664,7 @@ async function refreshData() {
     run.task('scores', 'refresh', 'Refresh scores and odds', 'done');
 
     run.task('standings', 'sync', 'Sync picks and standings', 'active');
-    await syncNow({ forceSnapshot: true });
+    await syncNow();
     run.task('standings', 'sync', 'Sync picks and standings', 'done');
     await renderRoute();
 

@@ -139,7 +139,7 @@ The full leaderboard and the compact highlights are both queries over the same
   deletes the freshly created account on a collision
 - `GET /api/bootstrap` — full snapshot without a session user
 - `GET /api/me/bootstrap?userId=...` — full snapshot with a session user
-- `GET /api/sync?since=<revision>&userId=...` — changed/new rows, tombstones, and leaderboard
+- `GET /api/changes?since=<revision>&userId=...` — changed/new rows, tombstones, and leaderboard (`/api/sync` is kept as an alias)
 - `GET /api/team-logos` — team logo images (base64) for one-time IndexedDB caching
 - `POST /api/picks` — `{ userId, gameId, picks: [...] }`; returns saved rows
 - `POST /api/picks/batch` — `{ userId, items: [...] }`; uploads queued picks by week
