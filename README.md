@@ -142,7 +142,7 @@ The full leaderboard and the compact highlights are both queries over the same
 - `GET /api/changes?since=<revision>&userId=...` — changed/new rows, tombstones, and leaderboard (`/api/sync` is kept as an alias)
 - `GET /api/team-logos` — team logo images (base64) for one-time IndexedDB caching
 - `POST /api/picks` — `{ userId, gameId, picks: [...] }`; returns saved rows
-- `POST /api/picks/batch` — `{ userId, items: [...] }`; uploads queued picks by week
+- `POST /api/picks/batch` — `{ userId, items: [...] }`; uploads queued picks by week. Safe to retry: identical picks already saved on the server return success (`alreadySavedGames`), while a different saved selection returns `409` with `existingGameIds`/`conflictingGameIds`
 - `POST /api/settle` — runs `nfl.settle_completed_games()`
 
 Set `DATABASE_URL` to point at a different Postgres/Neon database. Migrations

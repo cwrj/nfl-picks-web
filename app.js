@@ -2181,8 +2181,14 @@ async function runPostLoginWork(user, run = beginTaskRun(`Signed in as ${user.di
             logLoginTiming('pending-upload-failed', { error: error.message });
             run.task('pending', 'upload', pendingLabel, 'error', error.message);
             if (!isCurrent()) return;
-            setStatus(`Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`, true);
-            scheduleQueuedFlushRetry('boot-resume-retry');
+            const retryable = error.retryable !== false;
+            setStatus(
+              retryable
+                ? `Signed in as ${user.displayName}. Pending picks upload failed: ${error.message}. Will retry.`
+                : `Signed in as ${user.displayName}. ${error.message}`,
+              true
+            );
+            if (retryable) scheduleQueuedFlushRetry('boot-resume-retry');
           });
       } else {
         run.task('pending', 'upload', 'No pending picks', 'skipped');
@@ -2403,9 +2409,10 @@ async function flushQueuedPicks(options = {}) {
     const groupEntries = [...groups.entries()];
     if (!groupEntries.length) return { uploaded: 0, skipped: 'no-matching-week' };
 
-    let uploadedPicks = 0;
+    let uploadedGames = 0;
     const uploadedGameIds = [];
     const errors = [];
+    let needsConflictSync = false;
 
     for (const [weekKey, rows] of groupEntries) {
       const items = rows.map((row) => ({
@@ -2448,13 +2455,23 @@ async function flushQueuedPicks(options = {}) {
         await window.NFL_IDB.deleteQueuedPicks(keysToDelete);
         for (const key of keysToDelete) queuedPicksByGame.delete(key);
 
-        uploadedPicks += Number(payload.inserted || 0);
-        uploadedGameIds.push(...(payload.gameIds || rows.map((r) => r.gameId)));
+        const savedGameIds = Array.isArray(payload.gameIds) && payload.gameIds.length
+          ? payload.gameIds.map(String)
+          : rows.map((row) => String(row.gameId));
+        const savedGames = Number.isFinite(Number(payload.savedGames))
+          ? Number(payload.savedGames)
+          : savedGameIds.length;
+        uploadedGames += savedGames;
+        uploadedGameIds.push(...savedGameIds);
       } catch (error) {
-        // If server says some games already exist, drop those queued rows so they don't block future batches.
+        // The server returns 409 only when it already holds genuinely different
+        // picks for a game. Matching "already saved" replays now return 200.
         const existingGameIds = error && error.payload && Array.isArray(error.payload.existingGameIds)
-          ? error.payload.existingGameIds
+          ? error.payload.existingGameIds.map(String)
           : [];
+        const conflictingGameIds = error && error.payload && Array.isArray(error.payload.conflictingGameIds)
+          ? error.payload.conflictingGameIds.map(String)
+          : existingGameIds;
         if (error && Number(error.status) === 409 && existingGameIds.length) {
           const existingKeys = existingGameIds
             .map((gameId) => pickQueueKey(user.id, gameId))
@@ -2462,11 +2479,12 @@ async function flushQueuedPicks(options = {}) {
           if (existingKeys.length) {
             await window.NFL_IDB.deleteQueuedPicks(existingKeys);
             for (const key of existingKeys) queuedPicksByGame.delete(key);
-            await loadCache();
           }
+          needsConflictSync = true;
           errors.push({
             weekKey,
-            message: `Some picks were already saved on the server (${existingGameIds.length} game${existingGameIds.length === 1 ? '' : 's'}). Removed local pending copies; refresh to sync.`,
+            conflict: true,
+            message: `The server already has different picks for ${conflictingGameIds.length} game${conflictingGameIds.length === 1 ? '' : 's'}. Showing the picks saved on the server.`,
           });
           continue;
         }
@@ -2474,7 +2492,15 @@ async function flushQueuedPicks(options = {}) {
       }
     }
 
-    if (uploadedGameIds.length) {
+    if (needsConflictSync) {
+      try {
+        await syncNow({ userId: user.id, forceSnapshot: true });
+      } catch (syncError) {
+        console.warn('Could not sync saved picks after upload conflict', syncError);
+      }
+    }
+
+    if (uploadedGameIds.length || needsConflictSync) {
       await loadCache();
       await renderRoute();
     }
@@ -2484,12 +2510,14 @@ async function flushQueuedPicks(options = {}) {
       const suffix = errors.length > 1 ? ` (+${errors.length - 1} more)` : '';
       const err = new Error(`Pending picks upload failed for ${first.weekKey}: ${first.message}${suffix}`);
       err.uploadErrors = errors;
-      err.uploaded = uploadedPicks;
+      err.uploaded = uploadedGames;
       err.uploadedGameIds = uploadedGameIds;
+      err.conflict = errors.some((item) => item.conflict);
+      err.retryable = errors.some((item) => !item.conflict) || queuedCountForUser(user.id) > 0;
       throw err;
     }
 
-    return { uploaded: uploadedPicks, gameIds: uploadedGameIds, reason };
+    return { uploaded: uploadedGames, gameIds: uploadedGameIds, reason };
   })();
 
   try {
@@ -2531,6 +2559,10 @@ async function maybeFlushCompletedWeek(game, run = null) {
     })
     .catch((error) => {
       if (run) run.task('upload', 'week', `Upload week ${game.week} picks`, 'error', error.message);
+      if (error.retryable === false) {
+        setStatus(`Picks for week ${game.week}: ${error.message}`, true);
+        return;
+      }
       setStatus(`Background upload failed for week ${game.week}: ${error.message}. Picks are saved locally and will retry.`, true);
       scheduleQueuedFlushRetry('week-complete-retry');
     });
@@ -2711,7 +2743,9 @@ async function logOut(message = 'Logged out. Cached picks and standings stay in 
       }
     } catch (error) {
       run.task('session', 'upload', 'Upload queued picks', 'error', error.message);
-      finalMessage = `${message} Queued picks were not uploaded (${error.message}). They are still queued on this device.`;
+      finalMessage = error.retryable === false
+        ? `${message} ${error.message}`
+        : `${message} Queued picks were not uploaded (${error.message}). They are still queued on this device.`;
     }
   } else {
     run.task('session', 'upload', 'No queued picks to upload', 'skipped');
@@ -2851,6 +2885,11 @@ document.addEventListener('click', async (event) => {
           })
           .catch((error) => {
             run.task('upload', 'week', 'Upload pending picks', 'error', error.message);
+            if (error.retryable === false) {
+              run.finish('Week changed.');
+              setStatus(error.message, true);
+              return;
+            }
             run.finish('Week changed; pending picks will retry.');
             setStatus(`Background upload failed: ${error.message}. Picks are saved locally and will retry.`, true);
             scheduleQueuedFlushRetry('week-change-retry');
